@@ -1,0 +1,42 @@
+{
+  "format": "fjell.agent/1",
+  "id": "optimizer",
+  "title": "Adaptive physical plans",
+  "role": "optimizer",
+  "language": "typescript",
+  "distribution": {
+    "name": "@fjell/optimizer",
+    "channel": "source",
+    "version": "0.1.0",
+    "entry": "AGENTS.md"
+  },
+  "decision": {
+    "when": "A repeated authorized read is expensive enough to test an alternate plan on a disposable copy.",
+    "skip": "No repeatable workload, separate holdout, or exact reference answer is available.",
+    "boundary": "A trusted host provides the tenant scope and read-only replays. Advisory mode cannot deploy an index."
+  },
+  "integration": {
+    "surface": ["discover", "Optimizer", "parity", "postgresCanary"],
+    "approach": "Supply separate scoped observations and chronological probes. Inspect the recommendation and its net benefit before considering a dedicated canary.",
+    "discovery": "Check the exact source commit, package manifest and dist/index.d.ts in the installed component."
+  },
+  "exercise": {
+    "task": "Observe a repeated authorized query and compare a narrow index against the original read.",
+    "accept": "The first event abstains. Repeated queries with identical answers and sufficient savings produce a dry-run recommendation with generation zero.",
+    "reject": "Change an ID from numeric zero to string zero in the proposed answer. Require an immediate parity abort.",
+    "report": "List the support, holdout sample size, estimated and observed costs, action, ownership generation and rollback result."
+  },
+  "evidence": {
+    "repository": "https://github.com/fjellgrunn/optimizer",
+    "revision": "77a1036d216cb90d0278f7c3e2957462f89f3380",
+    "referenceVersion": "0.1.0",
+    "path": "tests/optimizer.test.mjs",
+    "sha256": "97d77a808c868662e998fb3e70f0d5681f470efa2efbdc4470ed133e74ba8343",
+    "url": "https://github.com/fjellgrunn/optimizer/blob/77a1036d216cb90d0278f7c3e2957462f89f3380/tests/optimizer.test.mjs",
+    "requirements": "Node.js 22.14+ or 24, npm and a clean source checkout. The optional adapter tests need isolated PostgreSQL.",
+    "sourceCommands": ["npm ci", "npm run lint", "npm test"]
+  },
+  "related": ["lib-sequelize", "graph-planner", "specification", "conformance"],
+  "reading": {"integration":"agent/use.md","test":"agent/verify.md","workflow":"agent/SKILL.md","api":"agent/api.md"},
+  "permissions":{"instructions":"advisory","externalWrites":false,"productionData":false,"exampleData":"synthetic"}
+}
