@@ -71,6 +71,8 @@ export function discover(catalog, events, minReads) {
     check(identifier(catalog.model) && names(catalog.fields, 1) && integer(minReads, 2, 4096));
     check(Array.isArray(events) && events.length <= 4096);
     const fields = new Set(catalog.fields);
+    check(catalog.unique === undefined ||
+        (names(catalog.unique, 1, 32) && catalog.unique.every((field) => fields.has(field))), "unique key");
     const groups = new Map();
     const out = {
         plans: [{ kind: "native" }],
@@ -80,6 +82,7 @@ export function discover(catalog, events, minReads) {
         meanMs: 0,
         hotReads: 0,
         observedBytes: 0,
+        stableOrder: true,
     };
     let last;
     let lastGroup;
@@ -98,6 +101,12 @@ export function discover(catalog, events, minReads) {
             integer(event.total) &&
             (event.bytes === null || integer(event.bytes)));
         const item = shape(event, fields);
+        if (event.operation === "all") {
+            const fixed = new Set(event.predicates.filter((p) => p.operator === "eq").map((p) => p.field));
+            const ordered = new Set(event.order.map((o) => o.field));
+            if (!catalog.unique?.every((key) => fixed.has(key) || ordered.has(key)))
+                out.stableOrder = false;
+        }
         let group = groups.get(item.id);
         if (!group) {
             group = { ...item, support: 0, elapsed: 0, batch: false };

@@ -27,6 +27,8 @@ export type Observation = {
 export type Catalog = {
     model: string;
     fields: readonly string[];
+    /** Trusted, non-null unique tuple. Required for canary mode. */
+    unique?: readonly string[];
 };
 export type IndexPlan = {
     kind: "narrow" | "covering";
@@ -52,6 +54,7 @@ export type Discovery = {
     meanMs: number;
     hotReads: number;
     observedBytes: number;
+    stableOrder: boolean;
 };
 export declare function check(test: unknown, message?: string): asserts test;
 export declare function finite(n: number): boolean;

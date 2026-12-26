@@ -61,6 +61,7 @@ async function fixture(task) {
       ...target,
       scope,
       authorize: "single-tenant-index-canary",
+      verifiedOrder: true,
       connect,
       probe,
       reference,

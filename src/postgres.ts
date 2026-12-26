@@ -11,6 +11,8 @@ export type Target = { schema: string; table: string; fields: Record<string, str
 export type PgOptions = Target & {
   scope: symbol;
   authorize: "single-tenant-index-canary";
+  /** All affected list readers have stable total order, including unobserved readers. */
+  verifiedOrder: true;
   connect: () => Promise<{ client: Client; release: () => void | Promise<void> }>;
   probe: (client: Client, ordinal: number) => Promise<Answer>;
   /** Immutable authoritative reference independent of the suspect physical plan. */
@@ -173,6 +175,7 @@ export function postgresCanary(options: PgOptions): Canary {
     typeof scope === "symbol" &&
       Symbol.keyFor(scope) === undefined &&
       options.authorize === "single-tenant-index-canary" &&
+      options.verifiedOrder === true &&
       typeof reference === "function" &&
       reference !== probe,
     "authorization",

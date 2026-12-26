@@ -14,6 +14,8 @@ export type Target = {
 export type PgOptions = Target & {
     scope: symbol;
     authorize: "single-tenant-index-canary";
+    /** All affected list readers have stable total order, including unobserved readers. */
+    verifiedOrder: true;
     connect: () => Promise<{
         client: Client;
         release: () => void | Promise<void>;

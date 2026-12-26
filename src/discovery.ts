@@ -15,7 +15,12 @@ export type Observation = {
   cardinality: number;
   total: number;
 };
-export type Catalog = { model: string; fields: readonly string[] };
+export type Catalog = {
+  model: string;
+  fields: readonly string[];
+  /** Trusted, non-null unique tuple. Required for canary mode. */
+  unique?: readonly string[];
+};
 export type IndexPlan = {
   kind: "narrow" | "covering";
   keys: Order[];
@@ -34,6 +39,7 @@ export type Discovery = {
   meanMs: number;
   hotReads: number;
   observedBytes: number;
+  stableOrder: boolean;
 };
 
 export function check(test: unknown, message = "invalid input"): asserts test {
@@ -125,6 +131,11 @@ export function discover(
   check(identifier(catalog.model) && names(catalog.fields, 1) && integer(minReads, 2, 4096));
   check(Array.isArray(events) && events.length <= 4096);
   const fields = new Set(catalog.fields);
+  check(
+    catalog.unique === undefined ||
+      (names(catalog.unique, 1, 32) && catalog.unique.every((field) => fields.has(field))),
+    "unique key",
+  );
   type Group = ReturnType<typeof shape> & { support: number; elapsed: number; batch: boolean };
   const groups = new Map<string, Group>();
   const out: Discovery = {
@@ -135,10 +146,11 @@ export function discover(
     meanMs: 0,
     hotReads: 0,
     observedBytes: 0,
+    stableOrder: true,
   };
   let last: Observation | undefined;
   let lastGroup: Group | undefined;
-  for (const event of events) {
+  for (const event of events as readonly Observation[]) {
     check(integer(event.request) && integer(event.sequence));
     out.latest = Math.max(event.request, out.latest);
     if (event.model !== catalog.model || writes.has(event.operation)) {
@@ -154,6 +166,14 @@ export function discover(
         (event.bytes === null || integer(event.bytes)),
     );
     const item = shape(event, fields);
+    if (event.operation === "all") {
+      const fixed = new Set(
+        event.predicates.filter((p) => p.operator === "eq").map((p) => p.field),
+      );
+      const ordered = new Set(event.order.map((o) => o.field));
+      if (!catalog.unique?.every((key) => fixed.has(key) || ordered.has(key)))
+        out.stableOrder = false;
+    }
     let group = groups.get(item.id);
     if (!group) {
       group = { ...item, support: 0, elapsed: 0, batch: false };

@@ -128,6 +128,7 @@ export function postgresCanary(options) {
     check(typeof scope === "symbol" &&
         Symbol.keyFor(scope) === undefined &&
         options.authorize === "single-tenant-index-canary" &&
+        options.verifiedOrder === true &&
         typeof reference === "function" &&
         reference !== probe, "authorization");
     check(identifier(table) &&

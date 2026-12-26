@@ -4,6 +4,7 @@ import { discover, latency, Optimizer, parity } from "../dist/index.js";
 
 const scope = Symbol();
 const catalog = {
+  unique: ["id"],
   model: "result",
   fields: ["team", "platform", "suite", "duration", "build", "id", "rev"],
 };
@@ -33,7 +34,10 @@ function observation(request, changes = {}) {
       { field: "suite", operator: "eq" },
     ],
     projection: ["id", "build", "duration", "rev"],
-    order: [{ field: "duration", direction: "DESC" }],
+    order: [
+      { field: "duration", direction: "DESC" },
+      { field: "id", direction: "ASC" },
+    ],
     parents: [],
     pagination: { limited: true, offset: false },
     request,
@@ -92,10 +96,11 @@ test("narrow and covering plans come from repeated shapes, without values", () =
       { field: "platform", direction: "ASC" },
       { field: "suite", direction: "ASC" },
       { field: "duration", direction: "DESC" },
+      { field: "id", direction: "ASC" },
     ],
     include: [],
   });
-  assert.deepEqual(plans[2].include, ["build", "id", "rev"]);
+  assert.deepEqual(plans[2].include, ["build", "rev"]);
 });
 test("a numerically equal count cannot hide typed identity drift", async () => {
   const optimizer = new Optimizer({ scope, catalog, policy });
@@ -530,4 +535,28 @@ test("a newly dominant shape can replace a plan with residual demand", async () 
   );
   assert.equal(trace.action, "replace");
   assert.equal(opt.state().plan.keys[0].field, "team");
+});
+test("list reads need deterministic total order before any canary, including tied page boundaries", async () => {
+  assert.throws(
+    () => create(store(), { catalog: { ...catalog, unique: undefined } }),
+    /unique key/,
+  );
+  assert.throws(
+    () => create(store(), { catalog: { ...catalog, unique: ["other"] } }),
+    /unique key/,
+  );
+  const opt = create();
+  const ties = training.map((e) => ({ ...e, order: e.order.slice(0, 1) }));
+  const unordered = training.map((e) => ({ ...e, order: [] }));
+  assert.equal((await opt.step(scope, 1, ties, lab())).reason, "unstable-order");
+  assert.equal((await opt.step(scope, 2, unordered, lab())).reason, "unstable-order");
+  assert.equal((await opt.step(scope, 3, training, lab())).action, "adopt");
+  assert.equal((await opt.step(scope, 4, ties, lab())).action, "rollback");
+  assert.equal((await opt.step(scope, 5, training, lab())).reason, "disabled");
+  const uniqueEquality = unordered.map((e) => ({
+    ...e,
+    predicates: [{ field: "id", operator: "eq" }],
+  }));
+  assert.equal(discover(catalog, uniqueEquality, 3).stableOrder, true);
+  assert.equal(discover({ ...catalog, unique: ["id", "team"] }, training, 3).stableOrder, false);
 });

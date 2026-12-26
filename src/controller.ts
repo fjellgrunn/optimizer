@@ -93,6 +93,7 @@ export class Optimizer {
           typeof canary.recover === "function"),
       "authorization",
     );
+    check(mode !== "canary" || catalog.unique !== undefined, "unique key");
     validate(policy);
     discover(catalog, [], policy.minReads);
     this.#catalog = structuredClone(catalog);
@@ -185,6 +186,11 @@ export class Optimizer {
       this.#idle = plans.length ? 0 : this.#idle + 1;
 
       if (this.#stopped) return trace;
+      if (this.#canary && !window.stableOrder) {
+        trace.reason = "unstable-order";
+        if (incumbent) return await this.#restore(trace);
+        return trace;
+      }
       if (incumbent && epoch - head.epoch < policy.cooldown) {
         trace.reason = "cooldown";
         return trace;
@@ -225,15 +231,7 @@ export class Optimizer {
               t.measurement.candidate.mean > t.measurement.original.mean * (1 + policy.hysteresis)),
         )
       ) {
-        try {
-          const restored = await this.#apply(trace, head.previous, "rollback");
-          check(restored.action === "rollback");
-          return restored;
-        } catch {
-          throw new RecoveryError({ ...trace, action: "abort", reason: "recovery-unverified" });
-        } finally {
-          this.stop();
-        }
+        return await this.#restore(trace);
       }
       if (failure) {
         trace.action = "abort";
@@ -246,6 +244,18 @@ export class Optimizer {
       return trace;
     } finally {
       this.#busy = false;
+    }
+  }
+
+  async #restore(trace: Trace): Promise<Trace> {
+    try {
+      const restored = await this.#apply(trace, this.#head.previous, "rollback");
+      check(restored.action === "rollback");
+      return restored;
+    } catch {
+      throw new RecoveryError({ ...trace, action: "abort", reason: "recovery-unverified" });
+    } finally {
+      this.stop();
     }
   }
 

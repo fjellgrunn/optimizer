@@ -143,6 +143,7 @@ async function run(distribution, layout, horizon) {
             };
       const table = (name) => `${schema}.${name}`;
       const catalog = {
+        unique: textKeys(team).split(","),
         model: "entry",
         fields: team
           ? ["row_id", "team_id", "member_id", "eligible", "visible", "score", "revision", "notes"]
@@ -213,6 +214,7 @@ async function run(distribution, layout, horizon) {
         ...target,
         scope,
         authorize: "single-tenant-index-canary",
+        verifiedOrder: true,
         connect,
         async reference(client, i) {
           const query = checkingPoint
