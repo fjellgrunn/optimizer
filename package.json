@@ -36,7 +36,9 @@
     "test:pg": "npm run build && node --test tests/*.pg.mjs",
     "coverage": "npm run build && c8 --include='dist/*.js' --all --check-coverage --lines 95 --statements 95 --functions 95 --branches 90 node --test tests/*.test.mjs tests/*.pg.mjs",
     "example": "node examples/demo.mjs",
-    "benchmark": "node examples/benchmark.mjs"
+    "benchmark": "node examples/benchmark.mjs",
+    "lab": "bash scripts/standalone.sh test",
+    "lab:benchmark": "bash scripts/standalone.sh benchmark"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

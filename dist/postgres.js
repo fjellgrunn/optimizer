@@ -213,25 +213,33 @@ export function postgresCanary(options) {
             clearTimeout(timer);
         }
     }
+    // A partial preflight is not evidence of a safe rollback. Every retained
+    // incumbent must pass the entire independent reference set in a fresh session.
+    async function verifyAll(db, policy, originals = []) {
+        const deadline = performance.now() + Math.min(policy.maxLockMs, 5000);
+        const sample = (fn, i) => timedProbe(db, fn, i, deadline - performance.now(), () => { });
+        for (let i = 0; i < policy.minHoldout; i++) {
+            const authoritative = structuredCloneAnswer(await sample(reference, i));
+            const prior = originals[i];
+            if (prior && !parity(scope, prior, authoritative))
+                return false;
+            if (!parity(scope, authoritative, await sample(probe, i)))
+                return false;
+        }
+        return true;
+    }
     const verify = async (expected, policy) => {
         validate(policy);
         return session(false, async (db) => {
             check(isDeepStrictEqual((await inspect(db, target)).head, expected), "conflict");
-            const deadline = performance.now() + Math.min(policy.maxLockMs, 5000);
-            const sample = (fn, i) => timedProbe(db, fn, i, deadline - performance.now(), () => { });
-            for (let i = 0; i < policy.minHoldout; i++) {
-                const authoritative = structuredCloneAnswer(await sample(reference, i));
-                if (!parity(scope, authoritative, await sample(probe, i)))
-                    return false;
-            }
-            return true;
+            return verifyAll(db, policy);
         });
     };
     async function execute(request, recovery) {
         const { active, ...data } = request;
         const change = { ...structuredClone(data), active };
         const { expected, next, policy, epoch } = change;
-        check(integer(epoch, expected.epoch + 1), "stale");
+        check(integer(epoch, Math.max(expected.epoch + 1, expected.attemptEpoch ?? 0)), "stale");
         validate(policy);
         if (next)
             definition(next, target);
@@ -262,7 +270,8 @@ export function postgresCanary(options) {
         if (!active())
             return receipt("reverted", "cancelled");
         if (!recovery) {
-            check(expected.attemptEpoch === undefined || epoch - expected.attemptEpoch >= policy.cooldown, "cooldown");
+            check((expected.generation === 0 || epoch - expected.epoch >= policy.cooldown) &&
+                (expected.attemptEpoch === undefined || epoch - expected.attemptEpoch >= policy.cooldown), "cooldown");
             await session(true, (db) => reserve(db, target, expected, epoch));
         }
         const staged = recovery ? expected : { ...expected, attemptEpoch: epoch };
@@ -327,8 +336,8 @@ export function postgresCanary(options) {
                     return receipt("committed", "verified");
                 check(!recovery && !unsafe, "recovery unverified");
                 check(isDeepStrictEqual(head, staged), "conflict");
-                for (const [i, original] of originals.entries()) {
-                    check(parity(scope, original, await sample(db, probe, i, policy.maxLockMs)), "recovery unverified");
+                if (expected.plan || originals.length) {
+                    check(await verifyAll(db, policy, originals).catch(() => false), "recovery unverified");
                 }
                 return receipt("reverted", reason);
             });

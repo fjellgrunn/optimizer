@@ -28,7 +28,7 @@ const change = (expected = native(), next = narrow, overrides = {}) => ({
   next,
   epoch:
     expected.attemptEpoch === undefined
-      ? expected.epoch + 1
+      ? expected.epoch + (expected.generation ? policy.cooldown : 1)
       : expected.attemptEpoch + policy.cooldown,
   policy,
   active: () => true,
@@ -91,11 +91,11 @@ test("canary commits, survives restart, replaces, and retires only the owned ind
     await assert.rejects(() => reopened.change(change()), /conflict/);
     assert.equal((await reopened.change(change(one, covering))).status, "committed");
     const two = await reopened.read();
-    assert.deepEqual(two, { generation: 2, epoch: 2, plan: covering, previous: narrow });
+    assert.deepEqual(two, { generation: 2, epoch: 3, plan: covering, previous: narrow });
     assert.equal((await reopened.change(change(two, null))).status, "committed");
     assert.deepEqual(await reopened.read(), {
       generation: 3,
-      epoch: 3,
+      epoch: 5,
       plan: null,
       previous: covering,
     });
@@ -126,7 +126,10 @@ test("post-DDL parity failure undoes the replacement and verifies the old answer
     });
     assert.equal((await faulty.change(change(before, covering))).reason, "parity");
     assert.equal(calls, 2 * policy.minHoldout + 1);
-    assert.deepEqual(await canary.read(), { ...before, attemptEpoch: before.epoch + 1 });
+    assert.deepEqual(await canary.read(), {
+      ...before,
+      attemptEpoch: before.epoch + policy.cooldown,
+    });
   }));
 
 test("latency, lock, storage and cancellation gates are transactional", () =>
@@ -453,7 +456,7 @@ test("ordinary changes cannot use a wrong incumbent as their own oracle", () =>
     assert.equal(await canary.verify(head, policy), true);
     assert.equal(await bad.verify(head, policy), false);
     await assert.rejects(() => bad.change(change(head, covering)), /recovery unverified/);
-    assert.deepEqual(await canary.read(), { ...head, attemptEpoch: 2 });
+    assert.deepEqual(await canary.read(), { ...head, attemptEpoch: 3 });
   }));
 test("a shifted holdout mismatch repairs the active PostgreSQL plan using an independent reference", () =>
   fixture(async ({ opts, canary, schema }) => {
@@ -518,4 +521,84 @@ test("a shifted holdout mismatch repairs the active PostgreSQL plan using an ind
       () => canary.verify(awaited, { ...policy, maxLockMs: 0 }),
       /probe timeout/,
     );
+  }));
+
+test("zero-probe lock rejection replays every incumbent holdout before returning a conflict", () =>
+  fixture(async ({ pool, table, canary, opts }) => {
+    await canary.change(change());
+    const before = await canary.read();
+    const writer = await pool.connect();
+    const refs = [],
+      probes = [];
+    const adapter = postgresCanary({
+      ...opts,
+      reference: async (db, i) => {
+        refs.push(i);
+        return opts.reference(db, i);
+      },
+      probe: async (db, i) => {
+        probes.push(i);
+        return opts.probe(db, i);
+      },
+    });
+    try {
+      await writer.query("BEGIN");
+      await writer.query(`UPDATE ${table} SET revision=revision+1 WHERE id=0`);
+      const receipt = await adapter.change(change(before, covering));
+      assert.equal(receipt.reason, "conflict");
+      assert.deepEqual(refs, [0, 1, 2, 3]);
+      assert.deepEqual(probes, refs);
+      assert.deepEqual(await adapter.read(), { ...before, attemptEpoch: 3 });
+    } finally {
+      await writer.query("ROLLBACK");
+      writer.release();
+    }
+  }));
+test("a failed second reference must recheck the entire holdout or require quarantine", () =>
+  fixture(async ({ canary, opts }) => {
+    await canary.change(change());
+    const probes = [],
+      refs = [];
+    const retry = postgresCanary({
+      ...opts,
+      reference: async (db, i) => {
+        refs.push(i);
+        if (refs.length === 2) throw new Error("transient second reference outage");
+        return opts.reference(db, i);
+      },
+      probe: async (db, i) => {
+        probes.push(i);
+        return opts.probe(db, i);
+      },
+    });
+    const original = await canary.read();
+    assert.equal((await retry.change(change(original, covering))).status, "reverted");
+    assert.deepEqual(refs, [0, 1, 0, 1, 2, 3]);
+    assert.deepEqual(probes, [0, 0, 1, 2, 3]);
+    const held = await retry.read();
+    const outage = postgresCanary({
+      ...opts,
+      reference: async (db, i) => {
+        if (i === 1) throw new Error("persistent reference outage");
+        return opts.reference(db, i);
+      },
+    });
+    await assert.rejects(() => outage.change(change(held, covering)), /recovery unverified/);
+    assert.deepEqual(await canary.read(), { ...original, attemptEpoch: 5 });
+  }));
+test("recovery cannot erase a later durable attempt, but same-epoch emergency reversal is allowed", () =>
+  fixture(async ({ canary }) => {
+    await canary.change(change());
+    const head = await canary.read();
+    await canary.change(
+      change(head, null, { epoch: 8, policy: { ...policy, maxTailMs: 0.000001 } }),
+    );
+    const rejected = await canary.read();
+    assert.equal(rejected.attemptEpoch, 8);
+    await assert.rejects(() => canary.recover(change(rejected, null, { epoch: 2 })), /stale/);
+    assert.deepEqual(await canary.read(), rejected);
+    assert.equal((await canary.recover(change(rejected, null, { epoch: 8 }))).status, "committed");
+    const nativeHead = await canary.read();
+    assert.equal(nativeHead.epoch, 8);
+    await assert.rejects(() => canary.change(change(nativeHead, narrow, { epoch: 9 })), /cooldown/);
   }));

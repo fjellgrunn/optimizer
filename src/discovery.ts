@@ -115,8 +115,19 @@ function shape(event: Observation, fields: Set<string>) {
     pagination.limited,
     pagination.offset,
   ]);
+  const eligible = new Set(
+    predicates
+      .filter((p) => ["eq", "is", "in", "gt", "gte", "lt", "lte"].includes(p.operator))
+      .map((p) => p.field),
+  );
+  const equality = new Set(
+    predicates.filter((p) => ["eq", "is"].includes(p.operator)).map((p) => p.field),
+  );
+  const leadingOrder = order.find((o) => !equality.has(o.field));
+  if (leadingOrder) eligible.add(leadingOrder.field);
   return {
     id,
+    eligible,
     keys: [...keys].map(([field, direction]) => ({ field, direction })),
     include: selected.filter((f) => !keys.has(f)),
     selected,
@@ -212,7 +223,9 @@ export function discover(
         (incumbent.kind === "projection" &&
           g.selected.every((field) => incumbent.fields.includes(field))) ||
         ((incumbent.kind === "narrow" || incumbent.kind === "covering") &&
-          isDeepStrictEqual(g.keys, incumbent.keys));
+          // A B-tree can still serve a leading equality/range, or an ordered
+          // traversal of its first column, even with different later keys.
+          incumbent.keys.some((key, index) => index === 0 && g.eligible.has(key.field)));
       if (serves) out.incumbentReads += g.support;
     }
   const hot = [...groups.values()]

@@ -207,7 +207,7 @@ export class Optimizer {
         return trace;
       }
       if (
-        (incumbent && epoch - head.epoch < policy.cooldown) ||
+        (head.generation > 0 && epoch - head.epoch < policy.cooldown) ||
         (head.attemptEpoch !== undefined && epoch - head.attemptEpoch < policy.cooldown)
       ) {
         trace.reason = "cooldown";
@@ -346,7 +346,7 @@ export class Optimizer {
       trace.generation = next.generation;
       trace.action = committed ? action : "abort";
       trace.reason = receipt.reason;
-      if (!committed && action !== "rollback" && expected.plan && receipt.reason === "parity")
+      if (!committed && action !== "rollback" && expected.plan)
         return await this.#verifyOrRestore(trace);
       return trace;
     } catch {

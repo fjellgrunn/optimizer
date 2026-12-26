@@ -623,3 +623,60 @@ test("unrelated point traffic cannot keep the old index alive while a single mat
   assert.equal(retirement.incumbentReads, 0);
   assert.equal(retirement.action, "retire");
 });
+test("a leading B-tree equality, range or order is still incumbent demand", async () => {
+  const opt = create();
+  const first = training.map((e) => ({
+    ...e,
+    predicates: [{ field: "rev", operator: "eq" }],
+    order: [{ field: "id", direction: "ASC" }],
+  }));
+  await opt.step(scope, 1, first, lab());
+  const noChange = scenario({ candidate: 7.9 });
+  const onlyPrefix = first.map((e) => ({ ...e, operation: "get", order: [] }));
+  for (const epoch of [2, 3, 4]) {
+    const t = await opt.step(scope, epoch, onlyPrefix, noChange);
+    assert.equal(t.action, "retain");
+    assert.equal(t.incumbentReads, 3);
+  }
+  const plan = opt.state().plan;
+  for (const change of [
+    { predicates: [{ field: "rev", operator: "gte" }] },
+    { predicates: [], order: [{ field: "rev", direction: "DESC" }] },
+  ]) {
+    assert.equal(discover(catalog, [observation(1, change)], 3, plan).incumbentReads, 1);
+  }
+});
+test("a successfully retired slot stays cold until cooldown passes", async () => {
+  const canary = store();
+  const opt = create(canary);
+  await opt.step(scope, 1, training, lab());
+  await opt.step(scope, 2, [], lab());
+  assert.equal((await opt.step(scope, 3, [], lab())).action, "retire");
+  const resumed = create(canary);
+  assert.equal((await resumed.step(scope, 4, training, lab())).reason, "cooldown");
+  assert.equal((await resumed.step(scope, 5, training, lab())).action, "adopt");
+});
+test("a reverted conflict is never accepted as proof of a safe incumbent", async () => {
+  const base = store();
+  const opt = create(base);
+  await opt.step(scope, 1, training, lab());
+  const prior = await base.read();
+  let checks = 0;
+  base.verify = async () => {
+    checks++;
+    return false;
+  };
+  base.change = async ({ epoch }) => {
+    prior.attemptEpoch = epoch;
+    return { status: "reverted", reason: "conflict", elapsedMs: 2 };
+  };
+  base.recover = async () => {
+    throw new Error("cannot recover");
+  };
+  await assert.rejects(
+    () => opt.step(scope, 3, shifted, lab()),
+    (err) => err.name === "RecoveryError" && err.trace.incumbentVerified === false,
+  );
+  assert.equal(checks, 1);
+  assert.equal((await opt.step(scope, 4, training, lab())).reason, "disabled");
+});

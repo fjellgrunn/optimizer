@@ -12,17 +12,6 @@ jobs:
     strategy:
       matrix:
         node: [22, 24]
-    services:
-      postgres:
-        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
-        env:
-          POSTGRES_PASSWORD: fixture-only
-          POSTGRES_DB: optimizer
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -U postgres -d optimizer"
-          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -33,9 +22,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm audit --audit-level=high
-      - run: npm run coverage
-        env:
-          FJELL_OPTIMIZER_PG: postgres://postgres:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/optimizer
+      - run: npm run lab
       - run: npm run example
       - run: git diff --exit-code -- dist && test -z "$(git ls-files --others --exclude-standard dist)"
       - name: Inspect and install the exact packed archive

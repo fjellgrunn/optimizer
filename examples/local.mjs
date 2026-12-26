@@ -1,7 +1,7 @@
 // Test-only. A fresh schema and dedicated sessions on an explicitly selected local server.
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
-import { migration } from "../dist/index.js";
+import { assertStandalone, migration } from "../dist/index.js";
 
 export async function local(task) {
   const connectionString = process.env.FJELL_OPTIMIZER_PG;
@@ -25,6 +25,7 @@ export async function local(task) {
     return { client, release: () => client.release() };
   };
   try {
+    await assertStandalone(pool);
     await pool.query(`CREATE SCHEMA ${schema}`);
     try {
       await pool.query(migration(schema));
