@@ -4,12 +4,12 @@ Use the source revision pinned by the application. Install the reviewed tarball 
 
 Use a separate observer per trusted scope. Feed its completed events to `discover` or an optimizer in dry-run. Supply new ordered parameters on isolated synthetic copies through the lab. The observer does not retain them. A trial cannot authorize a principal, infer a unique key or establish replica health on its own.
 
-The optional [consumer example](../examples/observer.mjs) uses local archives of `@fjell/lib-sequelize` 5.3.0 and `@fjell/optimizer` 0.1.0, `@fjell/lib` 5.0.4, Sequelize 6.37.8 and pg 8.23.1. In an empty consumer directory use paths to verified artifacts.
+The optional [consumer example](../examples/observer.mjs) uses the registry release `@fjell/lib-sequelize` 5.3.0 and the local source archive of `@fjell/optimizer` 0.1.0, `@fjell/lib` 5.0.4, Sequelize 6.37.8 and pg 8.23.1. Set `OPTIMIZER_TGZ` to the absolute path of the verified archive from `npm pack`. Run these commands in an empty consumer directory.
 
 ```sh
 npm init -y
 npm pkg set overrides.sequelize.uuid=11.1.1
-npm install --save-exact "$OBSERVER_TGZ" "$OPTIMIZER_TGZ" @fjell/lib@5.0.4 sequelize@6.37.8 pg@8.23.1
+npm install --save-exact @fjell/lib-sequelize@5.3.0 "$OPTIMIZER_TGZ" @fjell/lib@5.0.4 sequelize@6.37.8 pg@8.23.1
 npm audit
 node node_modules/@fjell/optimizer/examples/observer.mjs
 ```

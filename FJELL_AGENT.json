@@ -28,12 +28,12 @@
   },
   "evidence": {
     "repository": "https://github.com/fjellgrunn/optimizer",
-    "revision": "77a1036d216cb90d0278f7c3e2957462f89f3380",
+    "revision": "f8a319201eb4326cedef8c402570b020c8bd0098",
     "referenceVersion": "0.1.0",
     "path": "tests/optimizer.test.mjs",
-    "sha256": "97d77a808c868662e998fb3e70f0d5681f470efa2efbdc4470ed133e74ba8343",
-    "url": "https://github.com/fjellgrunn/optimizer/blob/77a1036d216cb90d0278f7c3e2957462f89f3380/tests/optimizer.test.mjs",
-    "requirements": "Node.js 22.14+ or 24, npm and a clean source checkout. The optional adapter tests need isolated PostgreSQL.",
+    "sha256": "ef3ef3acc341e9de803e592eb5da800c11816e8f75d72b5288ccd6645192c57b",
+    "url": "https://github.com/fjellgrunn/optimizer/blob/f8a319201eb4326cedef8c402570b020c8bd0098/tests/optimizer.test.mjs",
+    "requirements": "Node.js 22.14+ or 24, npm and a clean source checkout. The optional adapter lab uses Bash and Docker for standalone and default PostgreSQL controls.",
     "sourceCommands": ["npm ci", "npm run lint", "npm test"]
   },
   "related": ["lib-sequelize", "graph-planner", "specification", "conformance"],

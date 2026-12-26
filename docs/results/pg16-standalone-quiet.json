@@ -1,0 +1,1446 @@
+{
+  "format": "fjell.optimizer-benchmark/1",
+  "criteria": {
+    "minReads": 12,
+    "minHoldout": 24,
+    "minBenefit": 0.2,
+    "hysteresis": 0.08,
+    "cooldown": 2,
+    "retireAfter": 2,
+    "maxTailRatio": 5,
+    "maxTailMs": 25,
+    "maxLockMs": 500,
+    "maxLagMs": 10,
+    "maxBytes": 2097152,
+    "maxTrials": 4,
+    "storageMsPerMiB": 2,
+    "egressMsPerMiB": 4
+  },
+  "workloads": [
+    {
+      "distribution": "uniform",
+      "layout": "surrogate",
+      "horizon": 3072,
+      "rows": 4608,
+      "events": [
+        {
+          "epoch": 1,
+          "generation": 0,
+          "action": "abstain",
+          "reason": "insufficient-support",
+          "current": "native",
+          "choice": "native",
+          "reads": 1,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 2,
+          "generation": 1,
+          "action": "adopt",
+          "reason": "verified",
+          "current": "native",
+          "choice": "narrow",
+          "reads": 32,
+          "writes": 1,
+          "hotReads": 32,
+          "incumbentReads": 0,
+          "trials": [
+            {
+              "kind": "narrow",
+              "status": "eligible",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.036875285742028384,
+                "buildMs": 4.304799000000003,
+                "storageBytes": 204800,
+                "lockMs": 0.3842740000000049,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 1.1658736250000128,
+                  "p50": 1.0747450000000072,
+                  "p95": 1.7339380000000801,
+                  "p99": 2.110355000000027
+                },
+                "candidate": {
+                  "mean": 0.7561413749999938,
+                  "p50": 0.5851249999999482,
+                  "p95": 1.749873999999977,
+                  "p99": 1.7696869999999763
+                },
+                "errorMs": 0.7192660892579654,
+                "originalCostMs": 3581.563776000039,
+                "projectedCostMs": 2594.529619999981,
+                "netBenefit": 0.2755874857273649
+              }
+            },
+            {
+              "kind": "covering",
+              "status": "eligible",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.036875285742028384,
+                "buildMs": 4.0596630000000005,
+                "storageBytes": 245760,
+                "lockMs": 0.2254169999999931,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 1.1974840833333265,
+                  "p50": 1.1076510000000326,
+                  "p95": 1.7098649999999225,
+                  "p99": 2.2376259999999775
+                },
+                "candidate": {
+                  "mean": 0.8260477500000007,
+                  "p50": 0.5638890000000174,
+                  "p95": 1.9501180000000886,
+                  "p99": 2.490134000000012
+                },
+                "errorMs": 0.7891724642579724,
+                "originalCostMs": 3678.671103999979,
+                "projectedCostMs": 2808.9561360000025,
+                "netBenefit": 0.2364209638242184
+              }
+            },
+            {
+              "kind": "projection",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.15071808507823448,
+                "buildMs": 2.458438000000001,
+                "storageBytes": 647168,
+                "lockMs": 0.2398319999999785,
+                "lagMs": 0,
+                "writeMs": 0.028960333333354016,
+                "invalidationMs": 0.593402666666691,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.9115281666666609,
+                  "p50": 0.8507189999999127,
+                  "p95": 1.2487449999999853,
+                  "p99": 1.4922559999999976
+                },
+                "candidate": {
+                  "mean": 0.6982947916666641,
+                  "p50": 0.6769600000000082,
+                  "p95": 0.8216109999999617,
+                  "p99": 0.9087600000000293
+                },
+                "errorMs": 0.5475767065884296,
+                "originalCostMs": 2800.2145279999822,
+                "projectedCostMs": 2475.4247109999965,
+                "netBenefit": 0.11598747658521824
+              }
+            },
+            {
+              "kind": "placement",
+              "status": "unsupported"
+            }
+          ],
+          "explorationMs": 266.583618,
+          "receipt": {
+            "status": "committed",
+            "reason": "verified",
+            "elapsedMs": 132.63575400000002
+          }
+        },
+        {
+          "epoch": 3,
+          "generation": 1,
+          "action": "retain",
+          "reason": "cooldown",
+          "current": "narrow",
+          "choice": "narrow",
+          "reads": 2,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 4,
+          "generation": 2,
+          "action": "replace",
+          "reason": "verified",
+          "current": "narrow",
+          "choice": "covering",
+          "reads": 32,
+          "writes": 1,
+          "hotReads": 32,
+          "incumbentReads": 0,
+          "trials": [
+            {
+              "kind": "narrow",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.03308771981340686,
+                "buildMs": 4.71065500000077,
+                "storageBytes": 163840,
+                "lockMs": 0.18275199999879987,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.7526959583335611,
+                  "p50": 0.7348600000004808,
+                  "p95": 0.9740549999987707,
+                  "p99": 1.3040170000003855
+                },
+                "candidate": {
+                  "mean": 0.46784483333325017,
+                  "p50": 0.4374419999985548,
+                  "p95": 0.5742949999985285,
+                  "p99": 0.7544479999996838
+                },
+                "errorMs": 0.4347571135198433,
+                "originalCostMs": 2312.2819840006996,
+                "projectedCostMs": 1690.4667109997445,
+                "netBenefit": 0.26891844390237096
+              }
+            },
+            {
+              "kind": "covering",
+              "status": "eligible",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.03308771981340686,
+                "buildMs": 4.116775000000416,
+                "storageBytes": 245760,
+                "lockMs": 0.13638200000059442,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 1.0250229999997675,
+                  "p50": 0.7107689999993454,
+                  "p95": 2.7067079999997077,
+                  "p99": 2.9391369999993913
+                },
+                "candidate": {
+                  "mean": 0.5638437916668408,
+                  "p50": 0.46600500000022294,
+                  "p95": 1.3879710000001069,
+                  "p99": 1.4398099999998522
+                },
+                "errorMs": 0.530756071853434,
+                "originalCostMs": 3148.870655999286,
+                "projectedCostMs": 1984.8915110005364,
+                "netBenefit": 0.36964971640899735
+              }
+            },
+            {
+              "kind": "projection",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.14323766856259146,
+                "buildMs": 2.8377850000015314,
+                "storageBytes": 647168,
+                "lockMs": 0.18373400000018592,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0.527763166666773,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.7199659583330534,
+                  "p50": 0.6828019999993558,
+                  "p95": 0.9967359999991459,
+                  "p99": 1.4001879999996163
+                },
+                "candidate": {
+                  "mean": 0.6843249583330362,
+                  "p50": 0.6719659999998839,
+                  "p95": 0.7970679999998538,
+                  "p99": 1.1997059999994235
+                },
+                "errorMs": 0.5410872897704447,
+                "originalCostMs": 2211.73542399914,
+                "projectedCostMs": 2405.2089059990994,
+                "netBenefit": -0.08747587071247942
+              }
+            },
+            {
+              "kind": "placement",
+              "status": "unsupported"
+            }
+          ],
+          "explorationMs": 248.04147600000033,
+          "receipt": {
+            "status": "committed",
+            "reason": "verified",
+            "elapsedMs": 113.77364999999918
+          }
+        },
+        {
+          "epoch": 5,
+          "generation": 2,
+          "action": "retain",
+          "reason": "cooldown",
+          "current": "covering",
+          "choice": "covering",
+          "reads": 0,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 6,
+          "generation": 3,
+          "action": "retire",
+          "reason": "verified",
+          "current": "covering",
+          "choice": "native",
+          "reads": 0,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0,
+          "receipt": {
+            "status": "committed",
+            "reason": "verified",
+            "elapsedMs": 62.54332099999738
+          }
+        }
+      ],
+      "comparison": {
+        "application": {
+          "readCount": 6212,
+          "writeCount": 194,
+          "latency": {
+            "mean": 1.0502069747263287,
+            "p50": 0.9402520000003278,
+            "p95": 1.3842640000002575,
+            "p99": 2.401536000001215
+          },
+          "readMs": 6523.8857269999535,
+          "writeMs": 290.2123000000005,
+          "tuningMs": 0,
+          "storageBytes": 0,
+          "storageMs": 0,
+          "netMs": 6814.098026999954
+        },
+        "native": {
+          "readCount": 6212,
+          "writeCount": 194,
+          "latency": {
+            "mean": 0.9894840371860826,
+            "p50": 0.8731040000002395,
+            "p95": 1.336500999999771,
+            "p99": 2.6954210000003513
+          },
+          "readMs": 6146.674838999945,
+          "writeMs": 252.13748800001304,
+          "tuningMs": 0,
+          "storageBytes": 0,
+          "storageMs": 0,
+          "netMs": 6398.812326999958
+        },
+        "hand": {
+          "readCount": 6212,
+          "writeCount": 194,
+          "latency": {
+            "mean": 0.576056217482281,
+            "p50": 0.5169949999999517,
+            "p95": 0.8166849999997794,
+            "p99": 1.6427569999996194
+          },
+          "readMs": 3578.461222999931,
+          "writeMs": 179.95171699999128,
+          "tuningMs": 10.238097000000039,
+          "storageBytes": 491520,
+          "storageMs": 0.9375,
+          "netMs": 3769.5885369999223
+        },
+        "adaptive": {
+          "readCount": 6212,
+          "writeCount": 194,
+          "latency": {
+            "mean": 0.5317598935930568,
+            "p50": 0.4865170000002763,
+            "p95": 0.7962379999989935,
+            "p99": 1.4823739999999361
+          },
+          "readMs": 3303.2924590000675,
+          "writeMs": 185.91990200002363,
+          "tuningMs": 891.4771030000006,
+          "storageBytes": 245760,
+          "storageMs": 0.46875,
+          "netMs": 4381.158214000092
+        }
+      },
+      "negative": [
+        {
+          "slowerThan": "hand",
+          "deltaMs": 611.5696770001696
+        }
+      ],
+      "version": "16.16",
+      "remainingBytes": 0
+    },
+    {
+      "distribution": "skew",
+      "layout": "surrogate",
+      "horizon": 3072,
+      "rows": 4608,
+      "events": [
+        {
+          "epoch": 1,
+          "generation": 0,
+          "action": "abstain",
+          "reason": "insufficient-support",
+          "current": "native",
+          "choice": "native",
+          "reads": 1,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 2,
+          "generation": 1,
+          "action": "adopt",
+          "reason": "verified",
+          "current": "native",
+          "choice": "covering",
+          "reads": 32,
+          "writes": 1,
+          "hotReads": 32,
+          "incumbentReads": 0,
+          "trials": [
+            {
+              "kind": "narrow",
+              "status": "eligible",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.018645341917097557,
+                "buildMs": 5.107287999999244,
+                "storageBytes": 204800,
+                "lockMs": 0.14981900000202586,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.8188331666666878,
+                  "p50": 0.7673040000008768,
+                  "p95": 1.1351560000002792,
+                  "p99": 1.1597450000008394
+                },
+                "candidate": {
+                  "mean": 0.39164204166703104,
+                  "p50": 0.3514340000001539,
+                  "p95": 0.6879549999976007,
+                  "p99": 0.9279530000021623
+                },
+                "errorMs": 0.3729966997499335,
+                "originalCostMs": 2515.455488000065,
+                "projectedCostMs": 1410.7918310011228,
+                "netBenefit": 0.43915054838724843
+              }
+            },
+            {
+              "kind": "covering",
+              "status": "eligible",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.018692625117225446,
+                "buildMs": 4.314349999996921,
+                "storageBytes": 245760,
+                "lockMs": 0.167182999997749,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.7584313333333436,
+                  "p50": 0.7255470000018249,
+                  "p95": 0.9425589999991644,
+                  "p99": 1.188415000000532
+                },
+                "candidate": {
+                  "mean": 0.3578412499994859,
+                  "p50": 0.3520089999983611,
+                  "p95": 0.4252200000009907,
+                  "p99": 0.4496069999986503
+                },
+                "errorMs": 0.33914862488226044,
+                "originalCostMs": 2329.9010560000315,
+                "projectedCostMs": 1306.2583499984175,
+                "netBenefit": 0.4393502905908808
+              }
+            },
+            {
+              "kind": "projection",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.1258521176737312,
+                "buildMs": 2.5583409999999276,
+                "storageBytes": 647168,
+                "lockMs": 0.19575199999962933,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0.5303468333337756,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.8925374583329054,
+                  "p50": 0.7950109999983397,
+                  "p95": 1.2280640000026324,
+                  "p99": 1.436323000001721
+                },
+                "candidate": {
+                  "mean": 0.7319164583335199,
+                  "p50": 0.6692309999998542,
+                  "p95": 0.9788990000015474,
+                  "p99": 1.1364570000005187
+                },
+                "errorMs": 0.6060643406597888,
+                "originalCostMs": 2741.8750719986856,
+                "projectedCostMs": 2505.368871000617,
+                "netBenefit": 0.08625710318219115
+              }
+            },
+            {
+              "kind": "placement",
+              "status": "unsupported"
+            }
+          ],
+          "explorationMs": 202.0197470000021,
+          "receipt": {
+            "status": "committed",
+            "reason": "verified",
+            "elapsedMs": 99.71686599999884
+          }
+        },
+        {
+          "epoch": 3,
+          "generation": 1,
+          "action": "retain",
+          "reason": "cooldown",
+          "current": "covering",
+          "choice": "covering",
+          "reads": 2,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 4,
+          "generation": 2,
+          "action": "retire",
+          "reason": "verified",
+          "current": "covering",
+          "choice": "native",
+          "reads": 32,
+          "writes": 1,
+          "hotReads": 32,
+          "incumbentReads": 0,
+          "trials": [
+            {
+              "kind": "narrow",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.04643030679059676,
+                "buildMs": 4.517180000002554,
+                "storageBytes": 163840,
+                "lockMs": 0.5335029999987455,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 1.1729668750012934,
+                  "p50": 0.7802499999961583,
+                  "p95": 1.1201150000051712,
+                  "p99": 9.465808000000834
+                },
+                "candidate": {
+                  "mean": 0.7660087083325683,
+                  "p50": 0.5143499999976484,
+                  "p95": 2.912652999999409,
+                  "p99": 3.8497369999968214
+                },
+                "errorMs": 0.7195784015419715,
+                "originalCostMs": 3603.3542400039732,
+                "projectedCostMs": 2644.0436929976495,
+                "netBenefit": 0.2662270992832684
+              }
+            },
+            {
+              "kind": "covering",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.04643030679059676,
+                "buildMs": 5.38187299999845,
+                "storageBytes": 245760,
+                "lockMs": 0.2635539999973844,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.803325750000719,
+                  "p50": 0.7999790000030771,
+                  "p95": 0.9022960000002058,
+                  "p99": 1.0136469999997644
+                },
+                "candidate": {
+                  "mean": 0.5642170416670828,
+                  "p50": 0.5425719999984722,
+                  "p95": 0.6821920000002137,
+                  "p99": 0.6899469999989378
+                },
+                "errorMs": 0.517786734876486,
+                "originalCostMs": 2467.816704002209,
+                "projectedCostMs": 2024.8906870012725,
+                "netBenefit": 0.1794809218539677
+              }
+            },
+            {
+              "kind": "projection",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.20106302427052025,
+                "buildMs": 3.219850999994378,
+                "storageBytes": 647168,
+                "lockMs": 0.3970899999985704,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0.6463189999994938,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.8466169166667896,
+                  "p50": 0.8009390000006533,
+                  "p95": 1.1043809999973746,
+                  "p99": 1.142174000000523
+                },
+                "candidate": {
+                  "mean": 0.8979079166668574,
+                  "p50": 0.7921869999991031,
+                  "p95": 1.1768760000049951,
+                  "p99": 2.331949999999779
+                },
+                "errorMs": 0.6968448923963372,
+                "originalCostMs": 2600.8071680003777,
+                "projectedCostMs": 3110.772818000529,
+                "netBenefit": -0.19607976180419273
+              }
+            },
+            {
+              "kind": "placement",
+              "status": "unsupported"
+            }
+          ],
+          "explorationMs": 285.5017579999985,
+          "receipt": {
+            "status": "committed",
+            "reason": "verified",
+            "elapsedMs": 107.62575900000229
+          }
+        },
+        {
+          "epoch": 5,
+          "generation": 2,
+          "action": "abstain",
+          "reason": "insufficient-support",
+          "current": "native",
+          "choice": "native",
+          "reads": 0,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 6,
+          "generation": 2,
+          "action": "abstain",
+          "reason": "insufficient-support",
+          "current": "native",
+          "choice": "native",
+          "reads": 0,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        }
+      ],
+      "comparison": {
+        "application": {
+          "readCount": 6212,
+          "writeCount": 194,
+          "latency": {
+            "mean": 0.9682484983902582,
+            "p50": 0.8714790000012727,
+            "p95": 1.329173999998602,
+            "p99": 2.5998990000007325
+          },
+          "readMs": 6014.759672000284,
+          "writeMs": 298.10107300008167,
+          "tuningMs": 0,
+          "storageBytes": 0,
+          "storageMs": 0,
+          "netMs": 6312.860745000366
+        },
+        "native": {
+          "readCount": 6212,
+          "writeCount": 194,
+          "latency": {
+            "mean": 0.9001416281390346,
+            "p50": 0.8090350000020408,
+            "p95": 1.2495029999990948,
+            "p99": 2.431513999999879
+          },
+          "readMs": 5591.679793999683,
+          "writeMs": 255.79671700000472,
+          "tuningMs": 0,
+          "storageBytes": 0,
+          "storageMs": 0,
+          "netMs": 5847.476510999688
+        },
+        "hand": {
+          "readCount": 6212,
+          "writeCount": 194,
+          "latency": {
+            "mean": 0.5378882116870798,
+            "p50": 0.49623499999870546,
+            "p95": 0.7771439999996801,
+            "p99": 1.5502730000007432
+          },
+          "readMs": 3341.3615710001395,
+          "writeMs": 179.99879500002498,
+          "tuningMs": 12.815517999999429,
+          "storageBytes": 491520,
+          "storageMs": 0.9375,
+          "netMs": 3535.113384000164
+        },
+        "adaptive": {
+          "readCount": 6212,
+          "writeCount": 194,
+          "latency": {
+            "mean": 0.723443738731454,
+            "p50": 0.7067199999946752,
+            "p95": 1.2085420000003069,
+            "p99": 2.2429360000023735
+          },
+          "readMs": 4494.032504999792,
+          "writeMs": 208.93697000003158,
+          "tuningMs": 765.2663089999951,
+          "storageBytes": 245760,
+          "storageMs": 0.46875,
+          "netMs": 5468.7045339998185
+        }
+      },
+      "negative": [
+        {
+          "expected": [
+            "abstain",
+            "adopt",
+            "retain",
+            "replace",
+            "retain",
+            "retire"
+          ],
+          "actual": [
+            "abstain",
+            "adopt",
+            "retain",
+            "retire",
+            "abstain",
+            "abstain"
+          ]
+        },
+        {
+          "slowerThan": "hand",
+          "deltaMs": 1933.5911499996546
+        }
+      ],
+      "version": "16.16",
+      "remainingBytes": 0
+    },
+    {
+      "distribution": "teams",
+      "layout": "surrogate",
+      "horizon": 3072,
+      "rows": 6144,
+      "events": [
+        {
+          "epoch": 1,
+          "generation": 0,
+          "action": "abstain",
+          "reason": "insufficient-support",
+          "current": "native",
+          "choice": "native",
+          "reads": 1,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 2,
+          "generation": 1,
+          "action": "adopt",
+          "reason": "verified",
+          "current": "native",
+          "choice": "narrow",
+          "reads": 32,
+          "writes": 1,
+          "hotReads": 32,
+          "incumbentReads": 0,
+          "trials": [
+            {
+              "kind": "narrow",
+              "status": "eligible",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.0277735085678506,
+                "buildMs": 9.496665999999095,
+                "storageBytes": 270336,
+                "lockMs": 0.2870679999978165,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.9424118333330019,
+                  "p50": 0.9081899999946472,
+                  "p95": 1.1838340000031167,
+                  "p99": 1.27154999999766
+                },
+                "candidate": {
+                  "mean": 0.4136827500005893,
+                  "p50": 0.38758899999811547,
+                  "p95": 0.6784950000001118,
+                  "p99": 0.702540999998746
+                },
+                "errorMs": 0.3859092414327387,
+                "originalCostMs": 2895.089151998982,
+                "projectedCostMs": 1587.0310260018086,
+                "netBenefit": 0.4518196357075892
+              }
+            },
+            {
+              "kind": "covering",
+              "status": "eligible",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.0277735085678506,
+                "buildMs": 9.732517000004009,
+                "storageBytes": 327680,
+                "lockMs": 0.1840890000021318,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 1.0435670416663925,
+                  "p50": 1.027978999998595,
+                  "p95": 1.29541700000118,
+                  "p99": 1.5870929999946384
+                },
+                "candidate": {
+                  "mean": 0.47533245833407517,
+                  "p50": 0.4209430000046268,
+                  "p95": 0.9800219999960973,
+                  "p99": 1.1903690000035567
+                },
+                "errorMs": 0.44755894976622457,
+                "originalCostMs": 3205.8379519991577,
+                "projectedCostMs": 1776.6611770022864,
+                "netBenefit": 0.4458044344086818
+              }
+            },
+            {
+              "kind": "projection",
+              "status": "unsupported-canary",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.10990905189246175,
+                "buildMs": 2.9373169999962556,
+                "storageBytes": 679936,
+                "lockMs": 0.1800230000008014,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0.5976378333337683,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 1.182057749999937,
+                  "p50": 1.017029000002367,
+                  "p95": 2.0207749999972293,
+                  "p99": 2.05699199999799
+                },
+                "candidate": {
+                  "mean": 0.8049924583334965,
+                  "p50": 0.7597779999996419,
+                  "p95": 1.076825000003737,
+                  "p99": 1.1619040000005043
+                },
+                "errorMs": 0.6950834064410347,
+                "originalCostMs": 3631.281407999806,
+                "projectedCostMs": 2840.6225380005417,
+                "netBenefit": 0.2177354991704643
+              }
+            },
+            {
+              "kind": "placement",
+              "status": "unsupported"
+            }
+          ],
+          "explorationMs": 305.8982590000014,
+          "receipt": {
+            "status": "committed",
+            "reason": "verified",
+            "elapsedMs": 108.18606200000067
+          }
+        },
+        {
+          "epoch": 3,
+          "generation": 1,
+          "action": "retain",
+          "reason": "cooldown",
+          "current": "narrow",
+          "choice": "narrow",
+          "reads": 2,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 4,
+          "generation": 2,
+          "action": "retire",
+          "reason": "verified",
+          "current": "narrow",
+          "choice": "native",
+          "reads": 0,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0,
+          "receipt": {
+            "status": "committed",
+            "reason": "verified",
+            "elapsedMs": 43.25025299999834
+          }
+        },
+        {
+          "epoch": 5,
+          "generation": 2,
+          "action": "abstain",
+          "reason": "insufficient-support",
+          "current": "native",
+          "choice": "native",
+          "reads": 0,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        }
+      ],
+      "comparison": {
+        "application": {
+          "readCount": 3108,
+          "writeCount": 97,
+          "latency": {
+            "mean": 1.0990161949807753,
+            "p50": 1.0265950000029989,
+            "p95": 1.4448249999986729,
+            "p99": 2.7705500000010943
+          },
+          "readMs": 3415.7423340002497,
+          "writeMs": 152.27310800000123,
+          "tuningMs": 0,
+          "storageBytes": 0,
+          "storageMs": 0,
+          "netMs": 3568.015442000251
+        },
+        "native": {
+          "readCount": 3108,
+          "writeCount": 97,
+          "latency": {
+            "mean": 1.073837120012823,
+            "p50": 0.9960419999988517,
+            "p95": 1.421861999995599,
+            "p99": 2.8422730000020238
+          },
+          "readMs": 3337.4857689998535,
+          "writeMs": 143.44983000000502,
+          "tuningMs": 0,
+          "storageBytes": 0,
+          "storageMs": 0,
+          "netMs": 3480.9355989998585
+        },
+        "hand": {
+          "readCount": 3108,
+          "writeCount": 97,
+          "latency": {
+            "mean": 0.5220948951093511,
+            "p50": 0.47450499999831663,
+            "p95": 0.7356799999979557,
+            "p99": 1.800093999998353
+          },
+          "readMs": 1622.6709339998633,
+          "writeMs": 91.82990500002052,
+          "tuningMs": 12.208704000004218,
+          "storageBytes": 270336,
+          "storageMs": 0.515625,
+          "netMs": 1727.225167999888
+        },
+        "adaptive": {
+          "readCount": 3108,
+          "writeCount": 97,
+          "latency": {
+            "mean": 0.5106446093951271,
+            "p50": 0.46068100000411505,
+            "p95": 0.7671649999974761,
+            "p99": 1.7666259999969043
+          },
+          "readMs": 1587.0834460000551,
+          "writeMs": 89.75089700007084,
+          "tuningMs": 507.46724600000016,
+          "storageBytes": 270336,
+          "storageMs": 0.515625,
+          "netMs": 2184.817214000126
+        }
+      },
+      "negative": [
+        {
+          "slowerThan": "hand",
+          "deltaMs": 457.59204600023804
+        }
+      ],
+      "version": "16.16",
+      "remainingBytes": 0
+    },
+    {
+      "distribution": "uniform",
+      "layout": "composite",
+      "horizon": 1536,
+      "rows": 4608,
+      "events": [
+        {
+          "epoch": 1,
+          "generation": 0,
+          "action": "abstain",
+          "reason": "insufficient-support",
+          "current": "native",
+          "choice": "native",
+          "reads": 1,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 2,
+          "generation": 1,
+          "action": "adopt",
+          "reason": "verified",
+          "current": "native",
+          "choice": "covering",
+          "reads": 32,
+          "writes": 1,
+          "hotReads": 32,
+          "incumbentReads": 0,
+          "trials": [
+            {
+              "kind": "narrow",
+              "status": "eligible",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.02981085277060602,
+                "buildMs": 3.921826999998302,
+                "storageBytes": 204800,
+                "lockMs": 0.15682099999685306,
+                "lagMs": 0,
+                "writeMs": 0.057033833334571626,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.9253173333330172,
+                  "p50": 0.8867559999998775,
+                  "p95": 0.9849560000002384,
+                  "p99": 1.4491300000008778
+                },
+                "candidate": {
+                  "mean": 0.5086487499996414,
+                  "p50": 0.4745069999989937,
+                  "p95": 0.5771479999966687,
+                  "p99": 0.9656770000001416
+                },
+                "errorMs": 0.47883789722903536,
+                "originalCostMs": 1421.2874239995144,
+                "projectedCostMs": 1001.6241789995038,
+                "netBenefit": 0.2952697940709803
+              }
+            },
+            {
+              "kind": "covering",
+              "status": "eligible",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.02981085277060602,
+                "buildMs": 4.118827000005695,
+                "storageBytes": 245760,
+                "lockMs": 0.23384799999621464,
+                "lagMs": 0,
+                "writeMs": 0.08238733333322062,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.9295309583333923,
+                  "p50": 0.8885589999990771,
+                  "p95": 1.0547850000002654,
+                  "p99": 1.4446500000049127
+                },
+                "candidate": {
+                  "mean": 0.4903412499994981,
+                  "p50": 0.47872500000084983,
+                  "p95": 0.5711870000013732,
+                  "p99": 0.6058629999970435
+                },
+                "errorMs": 0.46053039722889205,
+                "originalCostMs": 1427.7595520000905,
+                "projectedCostMs": 975.0729789992256,
+                "netBenefit": 0.3170607910601716
+              }
+            },
+            {
+              "kind": "projection",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.12184406313668267,
+                "buildMs": 2.8642540000000736,
+                "storageBytes": 688128,
+                "lockMs": 0.14839600000414066,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0.3166313333349535,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 1.0274436666653248,
+                  "p50": 0.8978300000017043,
+                  "p95": 1.1180509999976493,
+                  "p99": 3.6349350000018603
+                },
+                "candidate": {
+                  "mean": 0.7237491666667969,
+                  "p50": 0.6970910000018193,
+                  "p95": 0.7880450000011479,
+                  "p99": 1.1555980000048294
+                },
+                "errorMs": 0.6019051035301142,
+                "originalCostMs": 1578.153471997939,
+                "projectedCostMs": 1344.334976000282,
+                "netBenefit": 0.14815954224125194
+              }
+            },
+            {
+              "kind": "placement",
+              "status": "unsupported"
+            }
+          ],
+          "explorationMs": 213.13280200000008,
+          "receipt": {
+            "status": "committed",
+            "reason": "verified",
+            "elapsedMs": 91.29943999999523
+          }
+        },
+        {
+          "epoch": 3,
+          "generation": 1,
+          "action": "retain",
+          "reason": "cooldown",
+          "current": "covering",
+          "choice": "covering",
+          "reads": 2,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 4,
+          "generation": 2,
+          "action": "retire",
+          "reason": "verified",
+          "current": "covering",
+          "choice": "native",
+          "reads": 32,
+          "writes": 1,
+          "hotReads": 32,
+          "incumbentReads": 0,
+          "trials": [
+            {
+              "kind": "narrow",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.14108691078772212,
+                "buildMs": 4.080143000006501,
+                "storageBytes": 163840,
+                "lockMs": 0.16325199999846518,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 1.9747953333335317,
+                  "p50": 1.0404839999973774,
+                  "p95": 10.084754000003159,
+                  "p99": 11.593900000007125
+                },
+                "candidate": {
+                  "mean": 1.826866374999857,
+                  "p50": 0.874894000000495,
+                  "p95": 4.785366999996768,
+                  "p99": 19.410769000001892
+                },
+                "errorMs": 1.6857794642121349,
+                "originalCostMs": 3033.2856320003048,
+                "projectedCostMs": 3166.7765119997857,
+                "netBenefit": -0.04400867448524792
+              }
+            },
+            {
+              "kind": "covering",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.14108691078772212,
+                "buildMs": 4.918361000003642,
+                "storageBytes": 245760,
+                "lockMs": 0.1874630000020261,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 1.044297958334634,
+                  "p50": 0.7093040000036126,
+                  "p95": 2.257727000003797,
+                  "p99": 4.17144399999961
+                },
+                "candidate": {
+                  "mean": 0.8958808333336492,
+                  "p50": 0.6255700000037905,
+                  "p95": 2.1729059999997844,
+                  "p99": 2.9324349999951664
+                },
+                "errorMs": 0.754793922545927,
+                "originalCostMs": 1604.0416640019976,
+                "projectedCostMs": 1737.801399000491,
+                "netBenefit": -0.08338918994458666
+              }
+            },
+            {
+              "kind": "projection",
+              "status": "benefit",
+              "measurement": {
+                "count": 24,
+                "estimateMs": 0.2808982537672246,
+                "buildMs": 2.703074999997625,
+                "storageBytes": 688128,
+                "lockMs": 0.11432799999602139,
+                "lagMs": 0,
+                "writeMs": 0,
+                "invalidationMs": 0.34549450000122306,
+                "egressBytes": 0,
+                "original": {
+                  "mean": 0.5561534166660446,
+                  "p50": 0.5357379999986733,
+                  "p95": 0.7605619999958435,
+                  "p99": 0.7949690000023111
+                },
+                "candidate": {
+                  "mean": 0.6037575416676191,
+                  "p50": 0.5173590000049444,
+                  "p95": 0.6880900000032852,
+                  "p99": 2.5271500000017113
+                },
+                "errorMs": 0.3228592879003945,
+                "originalCostMs": 854.2516479990445,
+                "projectedCostMs": 1304.2390880015155,
+                "netBenefit": -0.5267621561591349
+              }
+            },
+            {
+              "kind": "placement",
+              "status": "unsupported"
+            }
+          ],
+          "explorationMs": 356.1538650000002,
+          "receipt": {
+            "status": "committed",
+            "reason": "verified",
+            "elapsedMs": 84.14529700000276
+          }
+        },
+        {
+          "epoch": 5,
+          "generation": 2,
+          "action": "abstain",
+          "reason": "insufficient-support",
+          "current": "native",
+          "choice": "native",
+          "reads": 0,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        },
+        {
+          "epoch": 6,
+          "generation": 2,
+          "action": "abstain",
+          "reason": "insufficient-support",
+          "current": "native",
+          "choice": "native",
+          "reads": 0,
+          "writes": 0,
+          "hotReads": 0,
+          "incumbentReads": 0,
+          "trials": [],
+          "explorationMs": 0
+        }
+      ],
+      "comparison": {
+        "application": {
+          "readCount": 3140,
+          "writeCount": 98,
+          "latency": {
+            "mean": 0.677829332165604,
+            "p50": 0.7003079999994952,
+            "p95": 1.041507999994792,
+            "p99": 1.702249000001757
+          },
+          "readMs": 2128.3841029999967,
+          "writeMs": 119.98994799999491,
+          "tuningMs": 0,
+          "storageBytes": 0,
+          "storageMs": 0,
+          "netMs": 2248.3740509999916
+        },
+        "native": {
+          "readCount": 3140,
+          "writeCount": 98,
+          "latency": {
+            "mean": 0.589648951592427,
+            "p50": 0.6227289999951608,
+            "p95": 0.9318249999996624,
+            "p99": 1.4987870000040857
+          },
+          "readMs": 1851.4977080002209,
+          "writeMs": 74.12218099998427,
+          "tuningMs": 0,
+          "storageBytes": 0,
+          "storageMs": 0,
+          "netMs": 1925.6198890002051
+        },
+        "hand": {
+          "readCount": 3140,
+          "writeCount": 98,
+          "latency": {
+            "mean": 0.45975850477707064,
+            "p50": 0.4241379999948549,
+            "p95": 0.6517600000006496,
+            "p99": 1.1799769999997807
+          },
+          "readMs": 1443.6417050000018,
+          "writeMs": 75.24672500002634,
+          "tuningMs": 9.864064999994298,
+          "storageBytes": 491520,
+          "storageMs": 0.9375,
+          "netMs": 1529.6899950000225
+        },
+        "adaptive": {
+          "readCount": 3140,
+          "writeCount": 98,
+          "latency": {
+            "mean": 0.4530725388535485,
+            "p50": 0.41521300000022165,
+            "p95": 0.6745000000009895,
+            "p99": 1.1331170000048587
+          },
+          "readMs": 1422.6477720001421,
+          "writeMs": 74.36707499998738,
+          "tuningMs": 784.3352880000239,
+          "storageBytes": 245760,
+          "storageMs": 0.46875,
+          "netMs": 2281.8188850001534
+        }
+      },
+      "negative": [
+        {
+          "expected": [
+            "abstain",
+            "adopt",
+            "retain",
+            "replace",
+            "retain",
+            "retire"
+          ],
+          "actual": [
+            "abstain",
+            "adopt",
+            "retain",
+            "retire",
+            "abstain",
+            "abstain"
+          ]
+        },
+        {
+          "slowerThan": "application",
+          "deltaMs": 33.44483400016179
+        },
+        {
+          "slowerThan": "native",
+          "deltaMs": 356.19899599994824
+        },
+        {
+          "slowerThan": "hand",
+          "deltaMs": 752.1288900001309
+        }
+      ],
+      "version": "16.16",
+      "remainingBytes": 0
+    }
+  ]
+}

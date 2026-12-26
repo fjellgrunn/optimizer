@@ -12,11 +12,11 @@ git diff --exit-code -- dist
 npm pack --dry-run
 ```
 
-With a disposable PostgreSQL database on loopback, export its URL as `FJELL_OPTIMIZER_PG` in the test environment. Then run
+Use Docker for two isolated PostgreSQL controls. One allows canaries and one has ordinary replication-capable settings. The second must reject the canary before DDL.
 
 ```sh
-npm run coverage
-node examples/benchmark.mjs > benchmark.json
+npm run lab
+bash scripts/standalone.sh benchmark > benchmark.json
 ```
 
 The benchmark can lose to a native or hand-built plan. Keep those results with the exact criteria, workload, distribution and source commit. Verify each rollback by reading the old answer and ownership generation. Exercise an interrupted acknowledgment, a competing writer, a callback deadline and an invalid independent reference. Check that a preexisting customer index survives.

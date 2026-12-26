@@ -9,6 +9,7 @@ The exact types ship in [dist/index.d.ts](../dist/index.d.ts). Their implementat
 | `proposal()`, `state()` | Get a server-side copy of the dry-run proposal or last verified head | Keep these objects separate from portable traces |
 | `stop()` | Permanently stop future work on this controller | Committed objects remain under ledger ownership |
 | `parity`, `latency` | Compare portable authorized answers and summarize milliseconds | Zero differs from a string and page order matters |
+| `assertStandalone` | Check the actual PostgreSQL settings before migration or a canary | Refuse ordinary replication-capable servers |
 | `migration`, `indexSql` | Generate reviewed SQL from constrained names | Neither function executes a statement |
 | `postgresCanary` | Inspect, change or recover an owned physical index | Use a dedicated single-tenant copy with stable order and an independent trusted reference |
 | `RecoveryError` | Detect a change or reversal that cannot be confirmed | Quarantine the target, route to the independent fallback and inspect the durable head |
