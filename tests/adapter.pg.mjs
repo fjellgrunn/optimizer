@@ -26,7 +26,10 @@ const covering = { ...narrow, kind: "covering", include: ["rev"] };
 const change = (expected = native(), next = narrow, overrides = {}) => ({
   expected,
   next,
-  epoch: expected.epoch + 1,
+  epoch:
+    expected.attemptEpoch === undefined
+      ? expected.epoch + 1
+      : expected.attemptEpoch + policy.cooldown,
   policy,
   active: () => true,
   ...overrides,
@@ -123,25 +126,27 @@ test("post-DDL parity failure undoes the replacement and verifies the old answer
     });
     assert.equal((await faulty.change(change(before, covering))).reason, "parity");
     assert.equal(calls, 2 * policy.minHoldout + 1);
-    assert.deepEqual(await canary.read(), before);
+    assert.deepEqual(await canary.read(), { ...before, attemptEpoch: before.epoch + 1 });
   }));
 
 test("latency, lock, storage and cancellation gates are transactional", () =>
   fixture(async ({ canary }) => {
     for (const patch of [{ maxTailMs: 0.0000001 }, { maxLockMs: 0 }, { maxBytes: 0 }]) {
-      const receipt = await canary.change(
-        change(native(), narrow, { policy: { ...policy, ...patch } }),
-      );
+      const request = change(await canary.read(), narrow, { policy: { ...policy, ...patch } });
+      const receipt = await canary.change(request);
       assert.equal(receipt.reason, patch.maxTailMs ? "regression" : "limit");
-      assert.deepEqual(await canary.read(), native());
+      assert.deepEqual(await canary.read(), { ...native(), attemptEpoch: request.epoch });
     }
     for (const cancelAt of [1, 2, 3]) {
       let calls = 0;
-      const receipt = await canary.change(
-        change(native(), narrow, { active: () => ++calls !== cancelAt }),
-      );
+      const before = await canary.read();
+      const request = change(before, narrow, { active: () => ++calls !== cancelAt });
+      const receipt = await canary.change(request);
       assert.equal(receipt.reason, "cancelled");
-      assert.deepEqual(await canary.read(), native());
+      assert.deepEqual(
+        await canary.read(),
+        cancelAt === 1 ? before : { ...native(), attemptEpoch: request.epoch },
+      );
     }
   }));
 
@@ -156,7 +161,7 @@ test("a concurrent correction wins over the nonblocking canary lock", () =>
     } finally {
       writer.release();
     }
-    assert.deepEqual(await canary.read(), native());
+    assert.deepEqual(await canary.read(), { ...native(), attemptEpoch: 1 });
     assert.equal(
       (await pool.query(`SELECT revision FROM ${table} WHERE id=0`)).rows[0].revision,
       2,
@@ -213,7 +218,7 @@ test("rejects unsafe DDL and stale generations before a statement", () =>
 
 test("an interrupted commit acknowledgment is resolved on a fresh session", () =>
   fixture(async ({ opts, canary }) => {
-    let lost = false;
+    let commits = 0;
     const injected = postgresCanary({
       ...opts,
       connect: async () => {
@@ -223,8 +228,7 @@ test("an interrupted commit acknowledgment is resolved on a fresh session", () =
           client: {
             async query(sql, args) {
               const result = await client.query(sql, args);
-              if (sql === "COMMIT" && !lost) {
-                lost = true;
+              if (sql === "COMMIT" && ++commits === 2) {
                 throw new Error("connection ended after commit");
               }
               return result;
@@ -250,7 +254,7 @@ test("a lost response during staging rolls back and failed rechecks stop the con
       },
     });
     await assert.rejects(() => faulty.change(change()), /recovery unverified/);
-    assert.deepEqual(await canary.read(), native());
+    assert.deepEqual(await canary.read(), { ...native(), attemptEpoch: 1 });
   }));
 test("recovery verifies the safe reference even when the incumbent is wrong and faster", () =>
   fixture(async ({ opts, probe, canary }) => {
@@ -352,7 +356,11 @@ test("a failed retirement holds the verified head through cooldown before a late
     for (const epoch of [2, 3, 4, 5]) {
       const trace = await optimizer.step(scope, epoch, [], lab);
       events.push([trace.action, trace.reason]);
-      if (epoch <= 4) assert.deepEqual(await adapter.read(), before);
+      if (epoch <= 4)
+        assert.deepEqual(
+          await adapter.read(),
+          epoch === 2 ? before : { ...before, attemptEpoch: 3 },
+        );
     }
     assert.deepEqual(events, [
       ["retain", "cooldown"],
@@ -361,4 +369,153 @@ test("a failed retirement holds the verified head through cooldown before a late
       ["retire", "verified"],
     ]);
     assert.equal((await adapter.read()).plan, null);
+  }));
+test("a rejected change fences retries across restart and reserves before DDL", () =>
+  fixture(async ({ opts, canary }) => {
+    await canary.change(change());
+    const one = await canary.read();
+    const slow = { ...policy, cooldown: 5, maxTailMs: 0.000001 };
+    assert.equal(
+      (await canary.change(change(one, null, { epoch: 8, policy: slow }))).reason,
+      "regression",
+    );
+    const reopened = postgresCanary(opts);
+    const reserved = await reopened.read();
+    assert.deepEqual(reserved, { ...one, attemptEpoch: 8 });
+    await assert.rejects(
+      () => reopened.change(change(reserved, null, { epoch: 11, policy: slow })),
+      /cooldown/,
+    );
+    const opt = new Optimizer({
+      scope,
+      catalog: { model: "items", unique: ["id"], fields: ["id", "rev"] },
+      policy: { ...policy, cooldown: 5 },
+      mode: "canary",
+      canary: reopened,
+    });
+    const lab = {
+      scope,
+      isolated: true,
+      readOnly: true,
+      supports: [],
+      async run() {
+        throw new Error("no reads");
+      },
+    };
+    for (const epoch of [9, 10, 11, 12]) {
+      assert.equal((await opt.step(scope, epoch, [], lab)).reason, "cooldown");
+      assert.deepEqual(await reopened.read(), reserved);
+    }
+    assert.equal((await opt.step(scope, 13, [], lab)).action, "retire");
+    assert.deepEqual(await reopened.read(), {
+      generation: 2,
+      epoch: 13,
+      plan: null,
+      previous: narrow,
+    });
+  }));
+test("lost reservation acknowledgement preserves the fence without creating an index", () =>
+  fixture(async ({ opts, canary }) => {
+    let pending = true;
+    const interrupted = postgresCanary({
+      ...opts,
+      connect: async () => {
+        const { client, release } = await opts.connect();
+        return {
+          release,
+          client: {
+            async query(sql, values) {
+              const result = await client.query(sql, values);
+              if (pending && sql === "COMMIT") {
+                pending = false;
+                throw new Error("interrupted before DDL");
+              }
+              return result;
+            },
+          },
+        };
+      },
+    });
+    await assert.rejects(() => interrupted.change(change()), /interrupted/);
+    const held = await canary.read();
+    assert.deepEqual(held, { ...native(), attemptEpoch: 1 });
+    await assert.rejects(() => canary.change(change(held, narrow, { epoch: 2 })), /cooldown/);
+    assert.equal((await canary.change(change(held))).status, "committed");
+  }));
+test("ordinary changes cannot use a wrong incumbent as their own oracle", () =>
+  fixture(async ({ opts, canary }) => {
+    await canary.change(change());
+    const head = await canary.read();
+    const bad = postgresCanary({
+      ...opts,
+      probe: async (db, i) => ({ ...(await opts.probe(db, i)), records: [] }),
+    });
+    assert.equal(await canary.verify(head, policy), true);
+    assert.equal(await bad.verify(head, policy), false);
+    await assert.rejects(() => bad.change(change(head, covering)), /recovery unverified/);
+    assert.deepEqual(await canary.read(), { ...head, attemptEpoch: 2 });
+  }));
+test("a shifted holdout mismatch repairs the active PostgreSQL plan using an independent reference", () =>
+  fixture(async ({ opts, canary, schema }) => {
+    await canary.change(change());
+    const broken = postgresCanary({
+      ...opts,
+      probe: async (db, i) => {
+        const answer = await opts.probe(db, i);
+        const {
+          rows: [row],
+        } = await db.query(`SELECT plan FROM ${schema}.fjell_plan_owners`);
+        return row.plan ? { ...answer, records: [] } : answer;
+      },
+    });
+    const opt = new Optimizer({
+      scope,
+      mode: "canary",
+      policy,
+      canary: broken,
+      catalog: { model: "item", fields: ["id", "rev"], unique: ["id"] },
+    });
+    const events = [1, 2, 3].map((request) => ({
+      model: "item",
+      operation: "all",
+      request,
+      sequence: 1,
+      predicates: [],
+      projection: ["id", "rev"],
+      order: [
+        { field: "rev", direction: "DESC" },
+        { field: "id", direction: "ASC" },
+      ],
+      pagination: { limited: true, offset: false },
+      parents: [],
+      latencyMs: 10,
+      bytes: 50,
+      cardinality: 1,
+      total: 1,
+    }));
+    const trace = await opt.step(scope, 3, events, {
+      scope,
+      isolated: true,
+      readOnly: true,
+      supports: ["narrow"],
+      async run(_plan, compare) {
+        const answer = await opts.reference(null, 0);
+        compare({
+          request: 4,
+          original: { answer: { ...answer, records: [] }, ms: 5 },
+          candidate: { answer, ms: 2 },
+        });
+        throw new Error("failure should have stopped the trial");
+      },
+    });
+    assert.equal(trace.trials[0].status, "parity");
+    assert.equal(trace.incumbentVerified, false);
+    assert.equal(trace.action, "rollback");
+    assert.equal((await canary.read()).plan, null);
+    await assert.rejects(() => canary.verify(native(), policy), /conflict/);
+    const awaited = await canary.read();
+    await assert.rejects(
+      () => canary.verify(awaited, { ...policy, maxLockMs: 0 }),
+      /probe timeout/,
+    );
   }));

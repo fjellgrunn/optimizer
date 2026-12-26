@@ -19,10 +19,12 @@ export function migration(schema) {
         ` (
     target name PRIMARY KEY,
     table_id oid NOT NULL,
-    generation bigint NOT NULL CHECK (generation > 0),
-    epoch bigint NOT NULL CHECK (epoch > 0),
+    generation bigint NOT NULL CHECK (generation >= 0),
+    epoch bigint NOT NULL CHECK (epoch >= 0),
+    attempt_epoch bigint CHECK (attempt_epoch > epoch),
     plan jsonb, previous jsonb,
     index_id oid, index_name name, definition text, stamp uuid,
+    CHECK ((generation > 0 AND epoch > 0) OR (generation = 0 AND epoch = 0 AND plan IS NULL AND previous IS NULL AND attempt_epoch IS NOT NULL)),
     CHECK ((plan IS NULL AND index_id IS NULL AND index_name IS NULL AND definition IS NULL AND stamp IS NULL)
        OR (plan IS NOT NULL AND index_id IS NOT NULL AND index_name IS NOT NULL AND definition IS NOT NULL AND stamp IS NOT NULL))
   )`);
@@ -68,7 +70,7 @@ async function inspect(db, target) {
     if (row.target === null)
         return { head: native(), name: null };
     const generation = Number(row.generation), epoch = Number(row.epoch);
-    check(integer(generation, 1) && integer(epoch, 1) && row.actual_table === row.table_id, "ownership");
+    check(integer(generation) && integer(epoch) && row.actual_table === row.table_id, "ownership");
     const { plan, previous } = row;
     if (previous !== null)
         definition(previous, target);
@@ -81,7 +83,33 @@ async function inspect(db, target) {
             row.actual_definition === row.definition &&
             /^fjell_opt_[a-f0-9]{32}$/.test(String(row.index_name)), "ownership");
     }
-    return { head: { generation, epoch, plan, previous }, name: row.index_name };
+    const head = { generation, epoch, plan, previous };
+    if (row.attempt_epoch !== null) {
+        const attempt = Number(row.attempt_epoch);
+        check(integer(attempt, epoch + 1), "ownership");
+        head.attemptEpoch = attempt;
+    }
+    return { head, name: row.index_name };
+}
+/** The cooldown survives a rejected DDL transaction and a process crash. */
+async function reserve(db, target, expected, epoch) {
+    check(isDeepStrictEqual((await inspect(db, target)).head, expected), "conflict");
+    const { rows } = await db.query(`INSERT INTO ${registry(target.schema)} AS o
+    (target,table_id,generation,epoch,attempt_epoch) VALUES ($1,$2::regclass::oid,0,0,$3)
+    ON CONFLICT(target) DO UPDATE SET attempt_epoch=EXCLUDED.attempt_epoch
+    WHERE o.generation=$4 AND o.attempt_epoch IS NOT DISTINCT FROM $5::bigint
+    RETURNING attempt_epoch`, [target.table, source(target), epoch, expected.generation, expected.attemptEpoch ?? null]);
+    check(rows.length === 1, "conflict");
+}
+/** Require restart-only settings that rule out WAL streaming, slots and archiving.
+ * Observing a momentarily empty replication view cannot establish that guarantee. */
+export async function assertStandalone(client) {
+    const { rows: [row], } = await client.query(`SELECT NOT pg_catalog.pg_is_in_recovery()
+    AND pg_catalog.current_setting('wal_level')='minimal'
+    AND pg_catalog.current_setting('max_wal_senders')='0'
+    AND pg_catalog.current_setting('max_replication_slots')='0'
+    AND pg_catalog.current_setting('archive_mode')='off' AS standalone`);
+    check(row?.standalone === true, "standalone PostgreSQL required");
 }
 async function swap(client, target, change, old) {
     const { expected, next, epoch } = change;
@@ -105,10 +133,10 @@ async function swap(client, target, change, old) {
     (target,table_id,generation,epoch,plan,previous,index_id,index_name,definition,stamp)
     SELECT $1, $2::regclass::oid, $3,$4,$5,$6,i.oid,i.relname,pg_get_indexdef(i.oid),$7
     FROM (VALUES (to_regclass($8))) q(oid) LEFT JOIN pg_class i USING(oid)
-    ON CONFLICT(target) DO UPDATE SET generation=EXCLUDED.generation,epoch=EXCLUDED.epoch,
+    ON CONFLICT(target) DO UPDATE SET generation=EXCLUDED.generation,epoch=EXCLUDED.epoch,attempt_epoch=NULL,
       plan=EXCLUDED.plan,previous=EXCLUDED.previous,index_id=EXCLUDED.index_id,
       index_name=EXCLUDED.index_name,definition=EXCLUDED.definition,stamp=EXCLUDED.stamp
-    WHERE o.generation=$9`, [
+    WHERE o.generation=$9 AND o.attempt_epoch IS NOT DISTINCT FROM $10::bigint`, [
         target.table,
         source(target),
         expected.generation + 1,
@@ -118,6 +146,7 @@ async function swap(client, target, change, old) {
         stamp,
         name ? `${quote(target.schema)}.${quote(name)}` : null,
         expected.generation,
+        expected.attemptEpoch ?? null,
     ]);
 }
 /** A dedicated client per transaction is mandatory. Never use Pool.query for this API. */
@@ -139,6 +168,7 @@ export function postgresCanary(options) {
     async function session(write, work) {
         const { client, release } = await connect();
         try {
+            await assertStandalone(client);
             await client.query(`BEGIN ISOLATION LEVEL REPEATABLE READ${write ? "" : " READ ONLY"}`);
             await client.query("SET LOCAL search_path TO pg_catalog");
             await client.query("SET LOCAL idle_in_transaction_session_timeout TO '10s'");
@@ -156,6 +186,47 @@ export function postgresCanary(options) {
         }
     }
     const read = () => session(false, async (db) => (await inspect(db, target)).head);
+    async function timedProbe(db, callback, ordinal, remaining, onDeadline) {
+        if (remaining <= 0) {
+            onDeadline();
+            throw new Error("probe timeout");
+        }
+        let open = true;
+        const leased = {
+            async query(sql, values) {
+                check(open, "probe closed");
+                return db.query(sql, values);
+            },
+        };
+        let timer;
+        const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                onDeadline();
+                reject(new Error("probe timeout"));
+            }, Math.min(remaining, 5000));
+        });
+        try {
+            return await Promise.race([callback(leased, ordinal), timeout]);
+        }
+        finally {
+            open = false;
+            clearTimeout(timer);
+        }
+    }
+    const verify = async (expected, policy) => {
+        validate(policy);
+        return session(false, async (db) => {
+            check(isDeepStrictEqual((await inspect(db, target)).head, expected), "conflict");
+            const deadline = performance.now() + Math.min(policy.maxLockMs, 5000);
+            const sample = (fn, i) => timedProbe(db, fn, i, deadline - performance.now(), () => { });
+            for (let i = 0; i < policy.minHoldout; i++) {
+                const authoritative = structuredCloneAnswer(await sample(reference, i));
+                if (!parity(scope, authoritative, await sample(probe, i)))
+                    return false;
+            }
+            return true;
+        });
+    };
     async function execute(request, recovery) {
         const { active, ...data } = request;
         const change = { ...structuredClone(data), active };
@@ -188,33 +259,19 @@ export function postgresCanary(options) {
                 throw new Error(why);
             }
         }
-        async function sample(db, callback, ordinal, remaining) {
-            require(remaining > 0, "limit");
-            let open = true;
-            const leased = {
-                async query(sql, values) {
-                    check(open, "probe closed");
-                    return db.query(sql, values);
-                },
-            };
-            let timer;
-            const timeout = new Promise((_, reject) => {
-                timer = setTimeout(() => {
-                    reason = "limit";
-                    reject(new Error("probe timeout"));
-                }, Math.min(remaining, 5000));
-            });
-            try {
-                return await Promise.race([callback(leased, ordinal), timeout]);
-            }
-            finally {
-                open = false;
-                clearTimeout(timer);
-            }
+        if (!active())
+            return receipt("reverted", "cancelled");
+        if (!recovery) {
+            check(expected.attemptEpoch === undefined || epoch - expected.attemptEpoch >= policy.cooldown, "cooldown");
+            await session(true, (db) => reserve(db, target, expected, epoch));
         }
+        const staged = recovery ? expected : { ...expected, attemptEpoch: epoch };
+        let unsafe = false;
+        const sample = (db, callback, i, remaining) => timedProbe(db, callback, i, remaining, () => {
+            reason = "limit";
+        });
         try {
             await session(true, async (connection) => {
-                require(active(), "cancelled");
                 const lockStart = performance.now();
                 const remainingMs = () => policy.maxLockMs - (performance.now() - lockStart);
                 await connection.query(`SET LOCAL idle_in_transaction_session_timeout TO '${Math.min(10000, Math.ceil(policy.maxLockMs) + 100)}ms'`);
@@ -228,16 +285,21 @@ export function postgresCanary(options) {
                 };
                 await db.query(`LOCK TABLE ONLY ${source(target)} IN ACCESS EXCLUSIVE MODE NOWAIT`);
                 const { head, name } = await inspect(db, target);
-                require(isDeepStrictEqual(head, expected), "conflict");
+                require(isDeepStrictEqual(head, staged), "conflict");
                 for (let i = 0; i < policy.minHoldout; i++) {
-                    const tick = performance.now();
-                    const answer = await sample(db, recovery ? reference : probe, i, remainingMs());
-                    before.push(performance.now() - tick);
+                    const answer = structuredCloneAnswer(await sample(db, reference, i, remainingMs()));
                     require(parity(scope, answer, answer), "parity");
-                    originals.push(structuredCloneAnswer(answer));
+                    if (!recovery) {
+                        const tick = performance.now();
+                        const measured = await sample(db, probe, i, remainingMs());
+                        before.push(performance.now() - tick);
+                        unsafe = !parity(scope, answer, measured);
+                        require(!unsafe, "parity");
+                    }
+                    originals.push(answer);
                 }
                 require(active(), "cancelled");
-                await swap(db, target, change, name);
+                await swap(db, target, { ...change, expected: staged }, name);
                 require(isDeepStrictEqual((await inspect(db, target)).head, wanted), "conflict");
                 for (const [i, original] of originals.entries()) {
                     const tick = performance.now();
@@ -248,13 +310,9 @@ export function postgresCanary(options) {
                 require(recovery
                     ? latency(after).p99 <= policy.maxTailMs
                     : !regressed(policy, latency(before), latency(after)), "regression");
-                const { rows: [limits], } = await db.query(`SELECT
-          (SELECT coalesce(pg_relation_size(index_id),0) FROM ${registry(schema)} WHERE target=$1) AS bytes,
-          coalesce(max(extract(epoch FROM replay_lag)*1000),0) AS lag,
-          count(*)=count(replay_lag) AS known FROM pg_stat_replication`, [table]);
-                require(limits?.known === true &&
+                const { rows: [limits], } = await db.query(`SELECT coalesce(pg_relation_size(index_id),0) AS bytes FROM ${registry(schema)} WHERE target=$1`, [table]);
+                require(limits &&
                     Number(limits.bytes) <= policy.maxBytes &&
-                    Number(limits.lag) <= policy.maxLagMs &&
                     performance.now() - lockStart <= policy.maxLockMs, "limit");
                 require(active(), "cancelled");
                 ready = true;
@@ -267,8 +325,8 @@ export function postgresCanary(options) {
                 const { head } = await inspect(db, target);
                 if (ready && isDeepStrictEqual(head, wanted))
                     return receipt("committed", "verified");
-                check(!recovery, "recovery unverified");
-                check(isDeepStrictEqual(head, expected), "conflict");
+                check(!recovery && !unsafe, "recovery unverified");
+                check(isDeepStrictEqual(head, staged), "conflict");
                 for (const [i, original] of originals.entries()) {
                     check(parity(scope, original, await sample(db, probe, i, policy.maxLockMs)), "recovery unverified");
                 }
@@ -281,6 +339,7 @@ export function postgresCanary(options) {
         authorized: true,
         supports: ["narrow", "covering"],
         read,
+        verify,
         change: (request) => execute(request, false),
         recover: (request) => execute(request, true),
     };

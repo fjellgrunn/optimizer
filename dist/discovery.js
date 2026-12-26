@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 export function check(test, message = "invalid input") {
     if (!test)
         throw new Error(message);
@@ -67,7 +68,7 @@ function shape(event, fields) {
     };
 }
 /** One bounded observation window, from one host-authorized observer only. */
-export function discover(catalog, events, minReads) {
+export function discover(catalog, events, minReads, incumbent = null) {
     check(identifier(catalog.model) && names(catalog.fields, 1) && integer(minReads, 2, 4096));
     check(Array.isArray(events) && events.length <= 4096);
     const fields = new Set(catalog.fields);
@@ -83,6 +84,7 @@ export function discover(catalog, events, minReads) {
         hotReads: 0,
         observedBytes: 0,
         stableOrder: true,
+        incumbentReads: 0,
     };
     let last;
     let lastGroup;
@@ -128,6 +130,21 @@ export function discover(catalog, events, minReads) {
     }
     if (out.reads)
         out.meanMs /= out.reads;
+    // Demand is independent of the exploration threshold and candidate budget.
+    // Count even one matching read. Unrelated hot shapes must not keep an old plan alive.
+    if (incumbent)
+        for (const g of groups.values()) {
+            const serves = incumbent.kind === "placement" ||
+                (incumbent.kind === "batch" &&
+                    g.batch &&
+                    isDeepStrictEqual(g.parents, incumbent.parents)) ||
+                (incumbent.kind === "projection" &&
+                    g.selected.every((field) => incumbent.fields.includes(field))) ||
+                ((incumbent.kind === "narrow" || incumbent.kind === "covering") &&
+                    isDeepStrictEqual(g.keys, incumbent.keys));
+            if (serves)
+                out.incumbentReads += g.support;
+        }
     const hot = [...groups.values()]
         .filter((g) => g.support >= minReads)
         .sort((a, b) => b.elapsed - a.elapsed || b.support - a.support);

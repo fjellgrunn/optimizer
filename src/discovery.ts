@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 /** Only schema names and bounded aggregates cross the observer boundary. */
 export type Order = { field: string; direction: "ASC" | "DESC" };
 export type Observation = {
@@ -40,6 +41,7 @@ export type Discovery = {
   hotReads: number;
   observedBytes: number;
   stableOrder: boolean;
+  incumbentReads: number;
 };
 
 export function check(test: unknown, message = "invalid input"): asserts test {
@@ -127,6 +129,7 @@ export function discover(
   catalog: Catalog,
   events: readonly Observation[],
   minReads: number,
+  incumbent: Plan | null = null,
 ): Discovery {
   check(identifier(catalog.model) && names(catalog.fields, 1) && integer(minReads, 2, 4096));
   check(Array.isArray(events) && events.length <= 4096);
@@ -147,6 +150,7 @@ export function discover(
     hotReads: 0,
     observedBytes: 0,
     stableOrder: true,
+    incumbentReads: 0,
   };
   let last: Observation | undefined;
   let lastGroup: Group | undefined;
@@ -196,6 +200,21 @@ export function discover(
     lastGroup = group;
   }
   if (out.reads) out.meanMs /= out.reads;
+  // Demand is independent of the exploration threshold and candidate budget.
+  // Count even one matching read. Unrelated hot shapes must not keep an old plan alive.
+  if (incumbent)
+    for (const g of groups.values()) {
+      const serves =
+        incumbent.kind === "placement" ||
+        (incumbent.kind === "batch" &&
+          g.batch &&
+          isDeepStrictEqual(g.parents, incumbent.parents)) ||
+        (incumbent.kind === "projection" &&
+          g.selected.every((field) => incumbent.fields.includes(field))) ||
+        ((incumbent.kind === "narrow" || incumbent.kind === "covering") &&
+          isDeepStrictEqual(g.keys, incumbent.keys));
+      if (serves) out.incumbentReads += g.support;
+    }
   const hot = [...groups.values()]
     .filter((g) => g.support >= minReads)
     .sort((a, b) => b.elapsed - a.elapsed || b.support - a.support);

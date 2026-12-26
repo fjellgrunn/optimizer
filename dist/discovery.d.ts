@@ -55,6 +55,7 @@ export type Discovery = {
     hotReads: number;
     observedBytes: number;
     stableOrder: boolean;
+    incumbentReads: number;
 };
 export declare function check(test: unknown, message?: string): asserts test;
 export declare function finite(n: number): boolean;
@@ -62,4 +63,4 @@ export declare function integer(n: number, min?: number, max?: number): boolean;
 export declare function identifier(name: string): boolean;
 export declare function names(list: readonly string[], min?: number, max?: number): boolean;
 /** One bounded observation window, from one host-authorized observer only. */
-export declare function discover(catalog: Catalog, events: readonly Observation[], minReads: number): Discovery;
+export declare function discover(catalog: Catalog, events: readonly Observation[], minReads: number, incumbent?: Plan | null): Discovery;

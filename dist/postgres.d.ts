@@ -28,5 +28,8 @@ export type PgOptions = Target & {
 export declare function migration(schema: string): string;
 /** Same generator for a trial on a copy and for the canary. No free-form SQL in a plan. */
 export declare function indexSql(target: Target, name: string, plan: IndexPlan): string;
+/** Require restart-only settings that rule out WAL streaming, slots and archiving.
+ * Observing a momentarily empty replication view cannot establish that guarantee. */
+export declare function assertStandalone(client: Client): Promise<void>;
 /** A dedicated client per transaction is mandatory. Never use Pool.query for this API. */
 export declare function postgresCanary(options: PgOptions): Canary;

@@ -143,6 +143,9 @@ function store() {
     async read() {
       return state;
     },
+    async verify(expected) {
+      return JSON.stringify(state) === JSON.stringify(expected);
+    },
     async recover(change) {
       return this.change(change);
     },
@@ -371,12 +374,13 @@ test("stale controllers, lost acknowledgments and re-entrancy cannot silently co
       }).step(scope, 1, training, lab()),
     /recovery unverified/,
   );
-  const rejected = await create({
-    ...store(),
-    async change() {
-      return { status: "reverted", reason: "parity", elapsedMs: 1 };
-    },
-  }).step(scope, 1, training, lab());
+  const rejecting = store();
+  rejecting.change = async ({ epoch }) => {
+    const current = await rejecting.read();
+    current.attemptEpoch = epoch;
+    return { status: "reverted", reason: "parity", elapsedMs: 1 };
+  };
+  const rejected = await create(rejecting).step(scope, 1, training, lab());
   assert.equal(rejected.action, "abort");
   let release;
   const pause = new Promise((r) => {
@@ -559,4 +563,63 @@ test("list reads need deterministic total order before any canary, including tie
   }));
   assert.equal(discover(catalog, uniqueEquality, 3).stableOrder, true);
   assert.equal(discover({ ...catalog, unique: ["id", "team"] }, training, 3).stableOrder, false);
+});
+
+test("replacement parity failure independently verifies the incumbent or recovers and stops", async () => {
+  for (const status of ["verified", "mismatch", "unavailable", "quarantine"]) {
+    const canary = store();
+    let checks = 0;
+    canary.verify = async (expected) => {
+      checks++;
+      assert.equal(expected.generation, 1);
+      if (status === "unavailable") throw new Error("source unavailable");
+      return status === "verified";
+    };
+    if (status === "quarantine")
+      canary.recover = async () => {
+        throw new Error("authority unavailable");
+      };
+    const opt = create(canary);
+    await opt.step(scope, 1, training, lab());
+    const attempt = opt.step(
+      scope,
+      3,
+      shifted,
+      lab(() => ({ ...answer, revision: { linux: 9 } })),
+    );
+    if (status === "quarantine") {
+      await assert.rejects(
+        () => attempt,
+        (err) => err.name === "RecoveryError" && err.trace.incumbentVerified === false,
+      );
+    } else {
+      const trace = await attempt;
+      assert.equal(trace.incumbentVerified, status === "verified");
+      assert.equal(trace.action, status === "verified" ? "abort" : "rollback");
+      assert.equal(opt.state().generation, status === "verified" ? 1 : 2);
+    }
+    assert.equal(checks, 1);
+    if (status !== "verified")
+      assert.equal((await opt.step(scope, 4, training, lab())).reason, "disabled");
+  }
+});
+test("unrelated point traffic cannot keep the old index alive while a single matching read can", async () => {
+  const opt = create();
+  await opt.step(scope, 1, training, lab());
+  const points = training.map((e) => ({
+    ...e,
+    operation: "get",
+    predicates: [{ field: "id", operator: "eq" }],
+    order: [],
+  }));
+  const slow = scenario({ candidate: 7.5 });
+  assert.equal((await opt.step(scope, 2, points, slow)).incumbentReads, 0);
+  const quiet = await opt.step(scope, 3, [...points, training[0]], slow);
+  assert.equal(quiet.incumbentReads, 1);
+  assert.equal(quiet.action, "retain");
+  assert.equal((await opt.step(scope, 4, points, slow)).action, "retain");
+  const retirement = await opt.step(scope, 5, points, slow);
+  assert.equal(retirement.hotReads, 3);
+  assert.equal(retirement.incumbentReads, 0);
+  assert.equal(retirement.action, "retire");
 });

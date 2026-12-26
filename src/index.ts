@@ -33,6 +33,7 @@ export {
   type Trial,
 } from "./evaluation.js";
 export {
+  assertStandalone,
   type Client,
   indexSql,
   migration,

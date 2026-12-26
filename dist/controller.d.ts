@@ -1,6 +1,7 @@
 import { type Catalog, type Observation, type Plan } from "./discovery.js";
 import { type Lab, type Policy, type Trial } from "./evaluation.js";
 export type Head = {
+    attemptEpoch?: number;
     generation: number;
     epoch: number;
     plan: Plan | null;
@@ -24,6 +25,7 @@ export type Canary = {
     authorized: true;
     supports: readonly Plan["kind"][];
     read(): Promise<Head>;
+    verify(expected: Head, policy: Policy): Promise<boolean>;
     change(change: Change): Promise<Receipt>;
     /** Verify against an independent authorized reference, never against the suspect plan. */
     recover(change: Change): Promise<Receipt>;
@@ -44,6 +46,8 @@ export type Trace = {
     reads: number;
     writes: number;
     hotReads: number;
+    incumbentReads: number;
+    incumbentVerified?: boolean;
     current: Plan["kind"] | "native";
     choice: Plan["kind"] | "native";
     trials: Trial[];
