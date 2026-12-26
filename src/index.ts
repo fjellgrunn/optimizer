@@ -7,6 +7,7 @@ export {
   Optimizer,
   type Options,
   type Receipt,
+  RecoveryError,
   type Trace,
 } from "./controller.js";
 export {

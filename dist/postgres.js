@@ -122,12 +122,14 @@ async function swap(client, target, change, old) {
 }
 /** A dedicated client per transaction is mandatory. Never use Pool.query for this API. */
 export function postgresCanary(options) {
-    const { scope, probe, connect, schema, table } = options;
+    const { scope, probe, reference, connect, schema, table } = options;
     const fields = structuredClone(options.fields);
     const target = { schema, table, fields };
     check(typeof scope === "symbol" &&
         Symbol.keyFor(scope) === undefined &&
-        options.authorize === "single-tenant-index-canary", "authorization");
+        options.authorize === "single-tenant-index-canary" &&
+        typeof reference === "function" &&
+        reference !== probe, "authorization");
     check(identifier(table) &&
         table !== "fjell_plan_owners" &&
         names(Object.keys(fields), 1) &&
@@ -153,7 +155,7 @@ export function postgresCanary(options) {
         }
     }
     const read = () => session(false, async (db) => (await inspect(db, target)).head);
-    async function change(request) {
+    async function execute(request, recovery) {
         const { active, ...data } = request;
         const change = { ...structuredClone(data), active };
         const { expected, next, policy, epoch } = change;
@@ -161,6 +163,8 @@ export function postgresCanary(options) {
         validate(policy);
         if (next)
             definition(next, target);
+        if (recovery)
+            check(expected.plan !== null && isDeepStrictEqual(next, expected.previous), "recovery target");
         const wanted = {
             epoch,
             generation: expected.generation + 1,
@@ -183,13 +187,39 @@ export function postgresCanary(options) {
                 throw new Error(why);
             }
         }
+        async function sample(db, callback, ordinal, remaining) {
+            require(remaining > 0, "limit");
+            let open = true;
+            const leased = {
+                async query(sql, values) {
+                    check(open, "probe closed");
+                    return db.query(sql, values);
+                },
+            };
+            let timer;
+            const timeout = new Promise((_, reject) => {
+                timer = setTimeout(() => {
+                    reason = "limit";
+                    reject(new Error("probe timeout"));
+                }, Math.min(remaining, 5000));
+            });
+            try {
+                return await Promise.race([callback(leased, ordinal), timeout]);
+            }
+            finally {
+                open = false;
+                clearTimeout(timer);
+            }
+        }
         try {
             await session(true, async (connection) => {
                 require(active(), "cancelled");
                 const lockStart = performance.now();
+                const remainingMs = () => policy.maxLockMs - (performance.now() - lockStart);
+                await connection.query(`SET LOCAL idle_in_transaction_session_timeout TO '${Math.min(10000, Math.ceil(policy.maxLockMs) + 100)}ms'`);
                 const db = {
                     async query(sql, values) {
-                        const remaining = Math.floor(policy.maxLockMs - (performance.now() - lockStart));
+                        const remaining = Math.floor(remainingMs());
                         require(remaining > 0, "limit");
                         await connection.query(`SET LOCAL statement_timeout TO '${Math.min(remaining, 5000)}ms'`);
                         return connection.query(sql, values);
@@ -200,7 +230,7 @@ export function postgresCanary(options) {
                 require(isDeepStrictEqual(head, expected), "conflict");
                 for (let i = 0; i < policy.minHoldout; i++) {
                     const tick = performance.now();
-                    const answer = await probe(db, i);
+                    const answer = await sample(db, recovery ? reference : probe, i, remainingMs());
                     before.push(performance.now() - tick);
                     require(parity(scope, answer, answer), "parity");
                     originals.push(structuredCloneAnswer(answer));
@@ -210,11 +240,13 @@ export function postgresCanary(options) {
                 require(isDeepStrictEqual((await inspect(db, target)).head, wanted), "conflict");
                 for (const [i, original] of originals.entries()) {
                     const tick = performance.now();
-                    const answer = await probe(db, i);
+                    const answer = await sample(db, probe, i, remainingMs());
                     after.push(performance.now() - tick);
                     require(parity(scope, original, answer), "parity");
                 }
-                require(!regressed(policy, latency(before), latency(after)), "regression");
+                require(recovery
+                    ? latency(after).p99 <= policy.maxTailMs
+                    : !regressed(policy, latency(before), latency(after)), "regression");
                 const { rows: [limits], } = await db.query(`SELECT
           (SELECT coalesce(pg_relation_size(index_id),0) FROM ${registry(schema)} WHERE target=$1) AS bytes,
           coalesce(max(extract(epoch FROM replay_lag)*1000),0) AS lag,
@@ -234,15 +266,23 @@ export function postgresCanary(options) {
                 const { head } = await inspect(db, target);
                 if (ready && isDeepStrictEqual(head, wanted))
                     return receipt("committed", "verified");
+                check(!recovery, "recovery unverified");
                 check(isDeepStrictEqual(head, expected), "conflict");
                 for (const [i, original] of originals.entries()) {
-                    check(parity(scope, original, await probe(db, i)), "recovery unverified");
+                    check(parity(scope, original, await sample(db, probe, i, policy.maxLockMs)), "recovery unverified");
                 }
                 return receipt("reverted", reason);
             });
         }
     }
-    return { scope, authorized: true, supports: ["narrow", "covering"], read, change };
+    return {
+        scope,
+        authorized: true,
+        supports: ["narrow", "covering"],
+        read,
+        change: (request) => execute(request, false),
+        recover: (request) => execute(request, true),
+    };
 }
 function structuredCloneAnswer({ scope, ...data }) {
     return { scope, ...structuredClone(data) };

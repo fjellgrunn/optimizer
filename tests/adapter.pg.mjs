@@ -46,7 +46,25 @@ async function fixture(task) {
       );
       return { scope, binding: "read-v1", revision: [1, 2], records: rows, cursor: null };
     };
-    const opts = { ...target, scope, authorize: "single-tenant-index-canary", connect, probe };
+    const records = [
+      { id: 0, revision: 1 },
+      { id: 1, revision: 2 },
+    ];
+    const reference = async (_db, i) => ({
+      scope,
+      binding: "read-v1",
+      revision: [1, 2],
+      records: records.slice(i % 2),
+      cursor: null,
+    });
+    const opts = {
+      ...target,
+      scope,
+      authorize: "single-tenant-index-canary",
+      connect,
+      probe,
+      reference,
+    };
     await task({ pool, schema, table, opts, probe, canary: postgresCanary(opts) });
     assert.equal(
       (
@@ -232,4 +250,65 @@ test("a lost response during staging rolls back and failed rechecks stop the con
     });
     await assert.rejects(() => faulty.change(change()), /recovery unverified/);
     assert.deepEqual(await canary.read(), native());
+  }));
+test("recovery verifies the safe reference even when the incumbent is wrong and faster", () =>
+  fixture(async ({ opts, probe, canary }) => {
+    await canary.change(change());
+    const before = await canary.read();
+    let actualReads = 0,
+      verified = 0;
+    const adapter = postgresCanary({
+      ...opts,
+      reference: async (db, i) => {
+        verified++;
+        return opts.reference(db, i);
+      },
+      probe: async (db, i) => {
+        actualReads++;
+        const answer = await probe(db, i);
+        const active = (await db.query(`SELECT plan FROM ${opts.schema}.fjell_plan_owners`)).rows[0]
+          .plan;
+        if (active) answer.records = [];
+        return answer;
+      },
+    });
+    await assert.rejects(() => adapter.recover(change(before, covering)), /recovery target/);
+    const receipt = await adapter.recover(
+      change(before, null, { policy: { ...policy, maxTailRatio: 1 } }),
+    );
+    assert.equal(receipt.status, "committed");
+    assert.equal(actualReads, policy.minHoldout);
+    assert.equal(verified, policy.minHoldout);
+    assert.equal((await canary.read()).plan, null);
+  }));
+test("an unverifiable fallback cannot be reported as recovered", () =>
+  fixture(async ({ opts, canary }) => {
+    await canary.change(change());
+    const before = await canary.read();
+    const bad = postgresCanary({
+      ...opts,
+      reference: async (db, i) => ({ ...(await opts.reference(db, i)), revision: [2, 3] }),
+    });
+    await assert.rejects(() => bad.recover(change(before, null)), /recovery unverified/);
+    assert.deepEqual(await canary.read(), before);
+    assert.throws(() => postgresCanary({ ...opts, reference: opts.probe }), /authorization/);
+  }));
+test("an unresponsive callback cannot retain a lock or use the released connection", () =>
+  fixture(async ({ opts, pool, table }) => {
+    let late;
+    const stalled = postgresCanary({
+      ...opts,
+      probe: async (db) => {
+        late = db;
+        return new Promise(() => {});
+      },
+    });
+    const start = performance.now();
+    const receipt = await stalled.change(
+      change(native(), narrow, { policy: { ...policy, maxLockMs: 200 } }),
+    );
+    assert.equal(receipt.reason, "limit");
+    assert.ok(performance.now() - start < 2000);
+    await assert.rejects(() => late.query("SELECT 1"), /probe closed/);
+    await pool.query(`UPDATE ${table} SET revision=revision+1 WHERE id=0`);
   }));

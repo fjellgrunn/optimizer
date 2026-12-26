@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { check, type Discovery, finite, integer, type Plan } from "./discovery.js";
 
@@ -103,7 +104,11 @@ export type Trial = {
 
 function portable(value: unknown, depth: number, budget: { remaining: number }): boolean {
   if (depth > 32 || --budget.remaining < 0) return false;
-  if (value === null || typeof value === "boolean" || typeof value === "string") return true;
+  if (value === null || typeof value === "boolean") return true;
+  if (typeof value === "string") {
+    budget.remaining -= value.length;
+    return budget.remaining >= 0;
+  }
   if (typeof value === "number") return Number.isFinite(value);
   if (Array.isArray(value))
     return (
@@ -114,7 +119,10 @@ function portable(value: unknown, depth: number, budget: { remaining: number }):
   return (
     typeof value === "object" &&
     Object.getPrototypeOf(value) === Object.prototype &&
-    Object.values(value).every((v) => portable(v, depth + 1, budget))
+    Object.entries(value).every(([k, v]) => {
+      budget.remaining -= k.length;
+      return budget.remaining >= 0 && portable(v, depth + 1, budget);
+    })
   );
 }
 
@@ -122,12 +130,15 @@ export function parity(scope: symbol, original: Answer, candidate: Answer): bool
   return (
     !!original &&
     original.scope === scope &&
+    Object.keys(original).length === 5 &&
     typeof original.binding === "string" &&
     original.binding.length > 0 &&
     original.revision != null &&
     Array.isArray(original.records) &&
     (original.cursor === null || typeof original.cursor === "string") &&
-    portable([original.revision, original.records], 0, { remaining: 100000 }) &&
+    portable([original.binding, original.revision, original.records, original.cursor], 0, {
+      remaining: 100000,
+    }) &&
     isDeepStrictEqual(original, candidate)
   );
 }
@@ -152,21 +163,37 @@ export function regressed(policy: Policy, original: Latency, candidate: Latency)
   );
 }
 
+/** Internal only. Each trial must use the same reference at every ordinal. */
+function reference({ binding, revision, records, cursor }: Answer): string {
+  const canonical = JSON.stringify([binding, revision, records, cursor], (_key, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, value[key]]),
+        )
+      : value,
+  );
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
 async function measure(
   lab: Lab,
   plan: Plan,
   baseline: Plan | null,
   window: Discovery,
   policy: Policy,
-  requests: number[],
+  requests: string[],
 ): Promise<Trial> {
   const { kind } = plan;
   const base: number[] = [],
     next: number[] = [],
-    ids: number[] = [];
+    ids: string[] = [];
   let latest = window.latest;
   const trial: Trial = { kind, status: "failed" };
+  let open = true;
   function compare({ request, original, candidate }: Pair) {
+    check(open, "comparison closed");
     if (
       trial.status !== "failed" ||
       !integer(request) ||
@@ -182,13 +209,19 @@ async function measure(
       trial.status = "parity";
       throw new Error("parity");
     }
-    ids.push(request);
+    const fingerprint = `${request}-${reference(original.answer)}`;
+    if (requests.length && requests[ids.length] !== fingerprint) {
+      trial.status = "holdout";
+      throw new Error("reference changed");
+    }
+    ids.push(fingerprint);
     latest = request;
     base.push(original.ms);
     next.push(candidate.ms);
   }
   try {
     const data = await lab.run(structuredClone(plan), compare, structuredClone(baseline));
+    open = false;
     if (trial.status !== "failed") return trial;
     if (ids.length < policy.minHoldout || (requests.length && !isDeepStrictEqual(requests, ids)))
       return { kind, status: "holdout" };
@@ -252,6 +285,8 @@ async function measure(
     return trial;
   } catch {
     return trial;
+  } finally {
+    open = false;
   }
 }
 
@@ -267,7 +302,7 @@ export async function evaluate(
 ) {
   const start = performance.now();
   const trials: Trial[] = [],
-    requests: number[] = [];
+    requests: string[] = [];
   let budget = policy.maxTrials;
   for (const plan of plans) {
     if (!active()) break;

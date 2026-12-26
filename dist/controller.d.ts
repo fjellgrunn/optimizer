@@ -25,6 +25,8 @@ export type Canary = {
     supports: readonly Plan["kind"][];
     read(): Promise<Head>;
     change(change: Change): Promise<Receipt>;
+    /** Verify against an independent authorized reference, never against the suspect plan. */
+    recover(change: Change): Promise<Receipt>;
 };
 export type Options = {
     scope: symbol;
@@ -48,6 +50,11 @@ export type Trace = {
     explorationMs: number;
     receipt?: Receipt;
 };
+/** Route reads to the independently verified fallback and quarantine this target. */
+export declare class RecoveryError extends Error {
+    readonly trace: Trace;
+    constructor(trace: Trace);
+}
 /** One slot for one trusted tenant, policy, schema and model. Never a process-wide cache. */
 export declare class Optimizer {
     #private;

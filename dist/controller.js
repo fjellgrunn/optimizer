@@ -1,7 +1,16 @@
 import { isDeepStrictEqual } from "node:util";
-import { check, discover, integer, } from "./discovery.js";
+import { check, discover, finite, integer, } from "./discovery.js";
 import { evaluate, validate } from "./evaluation.js";
 export const native = () => ({ generation: 0, epoch: 0, plan: null, previous: null });
+/** Route reads to the independently verified fallback and quarantine this target. */
+export class RecoveryError extends Error {
+    trace;
+    constructor(trace) {
+        super("recovery unverified");
+        this.trace = trace;
+        this.name = "RecoveryError";
+    }
+}
 /** One slot for one trusted tenant, policy, schema and model. Never a process-wide cache. */
 export class Optimizer {
     #scope;
@@ -19,7 +28,10 @@ export class Optimizer {
         check(typeof scope === "symbol" &&
             Symbol.keyFor(scope) === undefined &&
             ["dry-run", "off", "canary"].includes(mode));
-        check(mode !== "canary" || (canary?.authorized === true && canary.scope === scope), "authorization");
+        check(mode !== "canary" ||
+            (canary?.authorized === true &&
+                canary.scope === scope &&
+                typeof canary.recover === "function"), "authorization");
         validate(policy);
         discover(catalog, [], policy.minReads);
         this.#catalog = structuredClone(catalog);
@@ -61,12 +73,24 @@ export class Optimizer {
         if (this.#stopped)
             return trace;
         check(lab.scope === scope && lab.readOnly === true && lab.isolated === true, "isolation");
+        const replay = {
+            scope: this.#scope,
+            isolated: true,
+            readOnly: true,
+            supports: [...lab.supports],
+            run: lab.run.bind(lab),
+        };
         const policy = this.#policy;
         const window = discover(this.#catalog, events, policy.minReads);
         this.#busy = true;
         try {
             if (this.#canary) {
-                const loaded = await this.#canary.read();
+                check(this.#canary.scope === this.#scope && this.#canary.authorized === true, "authorization");
+                const loaded = structuredClone(await this.#canary.read());
+                check(integer(loaded.epoch) &&
+                    integer(loaded.generation) &&
+                    [loaded.plan, loaded.previous].every((p) => p === null ||
+                        ["narrow", "covering", "batch", "projection", "placement"].includes(p.kind)), "invalid state");
                 check(!this.#initialized || isDeepStrictEqual(this.#head, loaded), "conflict");
                 check(epoch > loaded.epoch, "stale");
                 this.#head = structuredClone(loaded);
@@ -94,8 +118,11 @@ export class Optimizer {
                     return await this.#apply(trace, null, "retire");
                 return trace;
             }
-            const recheck = !!incumbent && plans.some((p) => isDeepStrictEqual(p, incumbent));
-            const result = await evaluate(lab, recheck ? [incumbent] : plans, recheck ? null : incumbent, window, policy, this.#canary?.supports, () => !this.#stopped);
+            // Discovery orders shapes by total observed read time. Lower-volume old reads
+            // must not suppress a new dominant plan of the same kind.
+            const recheck = !!incumbent &&
+                isDeepStrictEqual(plans.find((p) => p.kind === incumbent.kind), incumbent);
+            const result = await evaluate(replay, recheck ? [incumbent] : plans.filter((p) => !isDeepStrictEqual(p, incumbent)), recheck ? null : incumbent, window, policy, this.#canary?.supports, () => !this.#stopped);
             trace.trials = result.trials;
             trace.explorationMs = result.explorationMs;
             if (this.#stopped)
@@ -105,7 +132,17 @@ export class Optimizer {
                 result.trials.some((t) => ["parity", "regression", "storage", "lock", "lag"].includes(t.status) ||
                     (t.measurement &&
                         t.measurement.candidate.mean > t.measurement.original.mean * (1 + policy.hysteresis)))) {
-                return await this.#apply(trace, head.previous, "rollback");
+                try {
+                    const restored = await this.#apply(trace, head.previous, "rollback");
+                    check(restored.action === "rollback");
+                    return restored;
+                }
+                catch {
+                    throw new RecoveryError({ ...trace, action: "abort", reason: "recovery-unverified" });
+                }
+                finally {
+                    this.stop();
+                }
             }
             if (failure) {
                 trace.action = "abort";
@@ -139,27 +176,40 @@ export class Optimizer {
             return trace;
         }
         const expected = this.#head;
-        const receipt = await adapter.change({
+        const change = {
             expected: structuredClone(expected),
             epoch: trace.epoch,
             next: structuredClone(plan),
             policy: structuredClone(this.#policy),
             active: () => !this.#stopped,
-        });
-        const committed = receipt.status === "committed";
-        const next = committed
-            ? { epoch: trace.epoch, generation: expected.generation + 1, plan, previous: expected.plan }
-            : expected;
-        check(isDeepStrictEqual(next, await adapter.read()), "recovery unverified");
-        this.#head = next;
-        trace.receipt = {
-            status: receipt.status,
-            reason: receipt.reason,
-            elapsedMs: receipt.elapsedMs,
         };
-        trace.generation = next.generation;
-        trace.action = committed ? action : "abort";
-        trace.reason = receipt.reason;
-        return trace;
+        try {
+            check(adapter.scope === this.#scope && adapter.authorized === true, "authorization");
+            const receipt = structuredClone(action === "rollback" ? await adapter.recover(change) : await adapter.change(change));
+            check(finite(receipt.elapsedMs) &&
+                (receipt.status === "committed"
+                    ? receipt.reason === "verified"
+                    : receipt.status === "reverted" &&
+                        ["parity", "regression", "limit", "cancelled", "conflict"].includes(receipt.reason)), "receipt");
+            const committed = receipt.status === "committed";
+            const next = committed
+                ? { epoch: trace.epoch, generation: expected.generation + 1, plan, previous: expected.plan }
+                : expected;
+            check(isDeepStrictEqual(next, await adapter.read()), "recovery unverified");
+            this.#head = next;
+            trace.receipt = {
+                status: receipt.status,
+                reason: receipt.reason,
+                elapsedMs: receipt.elapsedMs,
+            };
+            trace.generation = next.generation;
+            trace.action = committed ? action : "abort";
+            trace.reason = receipt.reason;
+            return trace;
+        }
+        catch {
+            this.stop();
+            throw new RecoveryError({ ...trace, action: "abort", reason: "recovery-unverified" });
+        }
     }
 }

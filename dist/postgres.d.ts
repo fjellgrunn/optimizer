@@ -19,6 +19,8 @@ export type PgOptions = Target & {
         release: () => void | Promise<void>;
     }>;
     probe: (client: Client, ordinal: number) => Promise<Answer>;
+    /** Immutable authoritative reference independent of the suspect physical plan. */
+    reference: (client: Client, ordinal: number) => Promise<Answer>;
 };
 /** Run once, as the dedicated owner, before authorizing any canary. */
 export declare function migration(schema: string): string;

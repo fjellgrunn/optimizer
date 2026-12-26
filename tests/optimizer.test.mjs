@@ -138,6 +138,9 @@ function store() {
     async read() {
       return state;
     },
+    async recover(change) {
+      return this.change(change);
+    },
     async change({ expected, epoch, next, active }) {
       assert.ok(active());
       assert.deepEqual(expected, state);
@@ -422,15 +425,18 @@ test("invalid evidence cannot validate itself, including nonportable results and
   assert.equal((await create().step(scope, 1, training, ignored)).reason, "parity");
   assert.throws(() => create(store(), { scope: Symbol.for("not-private"), mode: "dry-run" }));
 });
-test("unsupported restoration leaves the previous verified plan untouched", async () => {
+test("unsupported restoration stops the controller and declares recovery unresolved", async () => {
   const adapter = store(),
     opt = create(adapter);
   await opt.step(scope, 1, training, lab());
   const changed = await opt.step(scope, 3, shifted, { ...lab(), supports: ["covering"] });
   assert.equal(changed.choice, "covering");
   adapter.supports = ["covering"];
-  const failed = await opt.step(scope, 5, shifted, scenario({ candidate: 12 }));
-  assert.equal(failed.reason, "unsupported-canary");
+  await assert.rejects(
+    () => opt.step(scope, 5, shifted, scenario({ candidate: 12 })),
+    (e) => e.name === "RecoveryError" && e.trace.reason === "recovery-unverified",
+  );
+  assert.equal((await opt.step(scope, 6, shifted, lab())).reason, "disabled");
   assert.equal((await adapter.read()).generation, 2);
 });
 test("kill during a running trial prevents additional candidate work", async () => {
@@ -448,4 +454,80 @@ test("kill during a running trial prevents additional candidate work", async () 
   assert.equal(trace.reason, "disabled");
   assert.equal(runs, 1);
   assert.equal(optimizer.state().generation, 0);
+});
+
+test("equal ordinals cannot substitute different authorized reference results across plans", async () => {
+  for (const difference of [
+    { revision: { linux: 9 } },
+    { binding: "other" },
+    { records: [] },
+    { cursor: "later" },
+  ]) {
+    const replay = {
+      ...lab(),
+      async run(plan, compare) {
+        const selected = plan.kind === "narrow" ? answer : { ...answer, ...difference };
+        for (const request of [4, 5, 6, 7])
+          compare({
+            request,
+            original: { ms: 8, answer: selected },
+            candidate: { ms: 2, answer: selected },
+          });
+        return costs;
+      },
+    };
+    assert.equal((await create().step(scope, 1, training, replay)).reason, "holdout");
+  }
+});
+test("scope changes, late callbacks and arbitrary receipt strings cannot affect a decision", async () => {
+  const replay = {
+    ...lab(),
+    async run(_plan, compare) {
+      this.scope = Symbol();
+      const other = { ...answer, scope: this.scope };
+      for (const request of [4, 5, 6, 7])
+        compare({
+          request,
+          original: { answer: other, ms: 8 },
+          candidate: { answer: other, ms: 2 },
+        });
+      return costs;
+    },
+  };
+  assert.equal((await create().step(scope, 1, training, replay)).reason, "parity");
+  let late;
+  const monitor = {
+    ...lab(),
+    async run(plan, compare) {
+      late = compare;
+      return lab().run(plan, compare);
+    },
+  };
+  const trace = await create().step(scope, 1, training, monitor);
+  const before = JSON.stringify(trace);
+  assert.throws(() => late({ request: 8 }), /comparison closed/);
+  assert.equal(JSON.stringify(trace), before);
+  const bad = create({
+    ...store(),
+    async change() {
+      return { status: "reverted", reason: "secret-literal", elapsedMs: 0 };
+    },
+  });
+  await assert.rejects(
+    () => bad.step(scope, 1, training, lab()),
+    (err) => err.name === "RecoveryError" && !JSON.stringify(err.trace).includes("secret-literal"),
+  );
+  assert.equal((await bad.step(scope, 2, training, lab())).reason, "disabled");
+});
+test("a newly dominant shape can replace a plan with residual demand", async () => {
+  const opt = create();
+  await opt.step(scope, 1, training, lab());
+  const trace = await opt.step(
+    scope,
+    3,
+    [...training, ...shifted.map((e) => ({ ...e, latencyMs: 50 }))],
+    lab(),
+  );
+  assert.equal(trace.action, "replace");
+  assert.equal(opt.state().plan.keys[0].field, "team");
 });

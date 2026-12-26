@@ -214,6 +214,16 @@ async function run(distribution, layout, horizon) {
         scope,
         authorize: "single-tenant-index-canary",
         connect,
+        async reference(client, i) {
+          const query = checkingPoint
+            ? point(team, table("application"), i)
+            : application(current, table("application"), i);
+          return bind(
+            checkingPoint ? "point" : current,
+            query.values,
+            (await client.query(query.text, query.values)).rows,
+          );
+        },
         async probe(client, i) {
           const query = checkingPoint
             ? point(team, table("adaptive"), i)
