@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { indexSql, migration, native, postgresCanary } from "../dist/index.js";
+import { indexSql, migration, native, Optimizer, postgresCanary } from "../dist/index.js";
 import { local } from "../examples/local.mjs";
 
 const scope = Symbol();
@@ -312,4 +312,53 @@ test("an unresponsive callback cannot retain a lock or use the released connecti
     assert.ok(performance.now() - start < 2000);
     await assert.rejects(() => late.query("SELECT 1"), /probe closed/);
     await pool.query(`UPDATE ${table} SET revision=revision+1 WHERE id=0`);
+  }));
+test("a failed retirement holds the verified head through cooldown before a later idle window", () =>
+  fixture(async ({ canary, opts, schema }) => {
+    assert.equal((await canary.change(change())).status, "committed");
+    const before = await canary.read();
+    let injected = false;
+    const adapter = postgresCanary({
+      ...opts,
+      probe: async (db, i) => {
+        if (
+          !injected &&
+          i === 0 &&
+          (await db.query(`SELECT plan FROM ${schema}.fjell_plan_owners`)).rows[0].plan === null
+        ) {
+          injected = true;
+          await db.query("SELECT pg_sleep(0.15)");
+        }
+        return opts.probe(db, i);
+      },
+    });
+    const optimizer = new Optimizer({
+      scope,
+      mode: "canary",
+      canary: adapter,
+      policy: { ...policy, maxTailMs: 100 },
+      catalog: { model: "item", fields: ["id", "rev"], unique: ["id"] },
+    });
+    const lab = {
+      scope,
+      isolated: true,
+      readOnly: true,
+      supports: [],
+      run() {
+        throw new Error("no active reads");
+      },
+    };
+    const events = [];
+    for (const epoch of [2, 3, 4, 5]) {
+      const trace = await optimizer.step(scope, epoch, [], lab);
+      events.push([trace.action, trace.reason]);
+      if (epoch <= 4) assert.deepEqual(await adapter.read(), before);
+    }
+    assert.deepEqual(events, [
+      ["retain", "cooldown"],
+      ["abort", "regression"],
+      ["retain", "cooldown"],
+      ["retire", "verified"],
+    ]);
+    assert.equal((await adapter.read()).plan, null);
   }));

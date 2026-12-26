@@ -24,6 +24,7 @@ export class Optimizer {
     #busy = false;
     #idle = 0;
     #epoch = 0;
+    #revertedAt = null;
     constructor({ scope, catalog, policy, mode = "dry-run", canary }) {
         check(typeof scope === "symbol" &&
             Symbol.keyFor(scope) === undefined &&
@@ -115,7 +116,8 @@ export class Optimizer {
                     return await this.#restore(trace);
                 return trace;
             }
-            if (incumbent && epoch - head.epoch < policy.cooldown) {
+            if ((incumbent && epoch - head.epoch < policy.cooldown) ||
+                (this.#revertedAt !== null && epoch - this.#revertedAt < policy.cooldown)) {
                 trace.reason = "cooldown";
                 return trace;
             }
@@ -207,6 +209,7 @@ export class Optimizer {
                 : expected;
             check(isDeepStrictEqual(next, await adapter.read()), "recovery unverified");
             this.#head = next;
+            this.#revertedAt = committed ? null : trace.epoch;
             trace.receipt = {
                 status: receipt.status,
                 reason: receipt.reason,

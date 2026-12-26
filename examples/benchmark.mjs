@@ -403,17 +403,35 @@ async function run(distribution, layout, horizon) {
       checkingPoint = true;
       await step([]);
       await step([]);
-      checkingPoint = false;
-      await read(1);
-      result.remainingBytes = await storage("adaptive");
-      if (result.remainingBytes)
-        result.negative.push({ expectedRemainingBytes: 0, actual: result.remainingBytes });
       const actions = result.events.map((e) => e.action);
       const expected = team
         ? ["abstain", "adopt", "retain", "retire", "abstain"]
         : ["abstain", "adopt", "retain", "replace", "retain", "retire"];
       if (!isDeepStrictEqual(actions, expected))
         result.negative.push({ expected, actual: actions });
+      const heldBytes = await storage("adaptive");
+      if (heldBytes) {
+        // A rejected retirement must leave the known-good index and answers intact.
+        const held = await canary.read();
+        assert.deepEqual(held, optimizer.state());
+        assert.ok(held.plan);
+        const aborted = result.events.findLast(
+          (e) => e.action === "abort" && e.choice === "native",
+        );
+        assert.equal(aborted?.receipt?.status, "reverted");
+        assert.equal(aborted.generation, held.generation);
+        await read(1);
+        result.negative.push({
+          deferredRetirement: { heldBytes, generation: held.generation, reason: aborted.reason },
+        });
+        // Observe exactly one further cooldown period. All guards remain unchanged.
+        for (let extra = 0; extra < policy.cooldown; extra++) await step([]);
+      }
+      checkingPoint = false;
+      await read(1);
+      result.remainingBytes = await storage("adaptive");
+      if (result.remainingBytes)
+        result.negative.push({ expectedRemainingBytes: 0, actual: result.remainingBytes });
       for (const arm of arms) {
         const { reads, writes, storageBytes, tuningMs } = totals[arm];
         const readMs = reads.reduce((a, b) => a + b, 0),
