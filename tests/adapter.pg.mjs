@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { indexSql, migration, native, postgresCanary } from "../dist/index.js";
+import { local } from "../examples/local.mjs";
+
+const scope = Symbol();
+const policy = {
+  minReads: 3,
+  minHoldout: 4,
+  minBenefit: 0.2,
+  hysteresis: 0.1,
+  cooldown: 2,
+  retireAfter: 2,
+  maxTailRatio: 100,
+  maxTailMs: 1000,
+  maxLockMs: 3000,
+  maxLagMs: 20,
+  maxBytes: 1000000,
+  maxTrials: 4,
+  horizon: 1000,
+  storageMsPerMiB: 1,
+  egressMsPerMiB: 4,
+};
+const narrow = { kind: "narrow", keys: [{ field: "id", direction: "ASC" }], include: [] };
+const covering = { ...narrow, kind: "covering", include: ["rev"] };
+const change = (expected = native(), next = narrow, overrides = {}) => ({
+  expected,
+  next,
+  epoch: expected.epoch + 1,
+  policy,
+  active: () => true,
+  ...overrides,
+});
+
+async function fixture(task) {
+  return local(async ({ pool, schema, connect }) => {
+    const target = { schema, table: "items", fields: { id: "id", rev: "revision" } };
+    const table = `${schema}.items`;
+    await pool.query(`CREATE TABLE ${table} (id integer, revision integer, visible boolean)`);
+    await pool.query(`INSERT INTO ${table} VALUES (0,1,true),(1,2,true),(2,2,false)`);
+    await pool.query(`CREATE INDEX customer_owned ON ${table}(visible)`);
+    const probe = async (client, i) => {
+      const { rows } = await client.query(
+        `SELECT id,revision FROM ${table} WHERE visible ORDER BY id LIMIT 2 OFFSET $1`,
+        [i % 2],
+      );
+      return { scope, binding: "read-v1", revision: [1, 2], records: rows, cursor: null };
+    };
+    const opts = { ...target, scope, authorize: "single-tenant-index-canary", connect, probe };
+    await task({ pool, schema, table, opts, probe, canary: postgresCanary(opts) });
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS count FROM pg_indexes WHERE schemaname=$1 AND indexname='customer_owned'",
+          [schema],
+        )
+      ).rows[0].count,
+      1,
+    );
+  });
+}
+test("canary commits, survives restart, replaces, and retires only the owned index", () =>
+  fixture(async ({ pool, schema, canary, opts }) => {
+    assert.deepEqual(await canary.read(), native());
+    assert.equal((await canary.change(change())).status, "committed");
+    const reopened = postgresCanary(opts);
+    const one = await reopened.read();
+    assert.deepEqual(one, { generation: 1, epoch: 1, plan: narrow, previous: null });
+    await assert.rejects(() => reopened.change(change()), /conflict/);
+    assert.equal((await reopened.change(change(one, covering))).status, "committed");
+    const two = await reopened.read();
+    assert.deepEqual(two, { generation: 2, epoch: 2, plan: covering, previous: narrow });
+    assert.equal((await reopened.change(change(two, null))).status, "committed");
+    assert.deepEqual(await reopened.read(), {
+      generation: 3,
+      epoch: 3,
+      plan: null,
+      previous: covering,
+    });
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS count FROM pg_indexes WHERE schemaname=$1 AND tablename='items'",
+          [schema],
+        )
+      ).rows[0].count,
+      1,
+    );
+    await assert.rejects(() => pool.query(migration(schema)), /already exists/);
+  }));
+
+test("post-DDL parity failure undoes the replacement and verifies the old answers", () =>
+  fixture(async ({ canary, probe, opts }) => {
+    assert.equal((await canary.change(change())).status, "committed");
+    const before = await canary.read();
+    let calls = 0;
+    const faulty = postgresCanary({
+      ...opts,
+      probe: async (db, i) => {
+        const answer = await probe(db, i);
+        if (++calls === policy.minHoldout + 1) answer.revision = [1, 3];
+        return answer;
+      },
+    });
+    assert.equal((await faulty.change(change(before, covering))).reason, "parity");
+    assert.equal(calls, 2 * policy.minHoldout + 1);
+    assert.deepEqual(await canary.read(), before);
+  }));
+
+test("latency, lock, storage and cancellation gates are transactional", () =>
+  fixture(async ({ canary }) => {
+    for (const patch of [{ maxTailMs: 0.0000001 }, { maxLockMs: 0 }, { maxBytes: 0 }]) {
+      const receipt = await canary.change(
+        change(native(), narrow, { policy: { ...policy, ...patch } }),
+      );
+      assert.equal(receipt.reason, patch.maxTailMs ? "regression" : "limit");
+      assert.deepEqual(await canary.read(), native());
+    }
+    for (const cancelAt of [1, 2, 3]) {
+      let calls = 0;
+      const receipt = await canary.change(
+        change(native(), narrow, { active: () => ++calls !== cancelAt }),
+      );
+      assert.equal(receipt.reason, "cancelled");
+      assert.deepEqual(await canary.read(), native());
+    }
+  }));
+
+test("a concurrent correction wins over the nonblocking canary lock", () =>
+  fixture(async ({ pool, table, canary }) => {
+    const writer = await pool.connect();
+    try {
+      await writer.query("BEGIN");
+      await writer.query(`UPDATE ${table} SET revision=revision+1 WHERE id=0`);
+      assert.equal((await canary.change(change())).reason, "conflict");
+      await writer.query("COMMIT");
+    } finally {
+      writer.release();
+    }
+    assert.deepEqual(await canary.read(), native());
+    assert.equal(
+      (await pool.query(`SELECT revision FROM ${table} WHERE id=0`)).rows[0].revision,
+      2,
+    );
+  }));
+
+test("concurrent controllers never create two owned objects", () =>
+  fixture(async ({ opts, canary }) => {
+    const results = await Promise.allSettled([
+      canary.change(change()),
+      postgresCanary(opts).change(change()),
+    ]);
+    assert.equal(results.filter((r) => r.value?.status === "committed").length, 1);
+    assert.equal((await canary.read()).generation, 1);
+  }));
+
+test("durable ownership includes OID, definition, table identity and a creation stamp", () =>
+  fixture(async ({ pool, schema, canary }) => {
+    await canary.change(change());
+    const before = await canary.read();
+    const name = (await pool.query(`SELECT index_name FROM ${schema}.fjell_plan_owners`)).rows[0]
+      .index_name;
+    await pool.query(`COMMENT ON INDEX ${schema}.${name} IS 'reclaimed by operator'`);
+    await assert.rejects(() => canary.read(), /ownership/);
+    await assert.rejects(() => canary.change(change(before, null)), /ownership/);
+    assert.equal(
+      (
+        await pool.query("SELECT 1 FROM pg_indexes WHERE schemaname=$1 AND indexname=$2", [
+          schema,
+          name,
+        ])
+      ).rows.length,
+      1,
+    );
+  }));
+
+test("rejects unsafe DDL and stale generations before a statement", () =>
+  fixture(async ({ opts, canary }) => {
+    assert.throws(() => postgresCanary({ ...opts, authorize: false }), /authorization/);
+    assert.throws(() => postgresCanary({ ...opts, fields: { id: "id", dup: "id" } }), /target/);
+    assert.throws(() => migration("public"), /dedicated schema/);
+    assert.throws(() => indexSql(opts, "bad-name", narrow), /identifier/);
+    for (const invalid of [
+      { kind: "batch" },
+      { ...narrow, keys: [] },
+      { ...covering, include: ["id"] },
+      { ...covering, include: ["other"] },
+      { ...narrow, keys: [{ field: "id", direction: "ANY" }] },
+    ]) {
+      await assert.rejects(() => canary.change(change(native(), invalid)));
+    }
+    await assert.rejects(() => canary.change(change(native(), narrow, { epoch: 0 })), /stale/);
+  }));
+
+test("an interrupted commit acknowledgment is resolved on a fresh session", () =>
+  fixture(async ({ opts, canary }) => {
+    let lost = false;
+    const injected = postgresCanary({
+      ...opts,
+      connect: async () => {
+        const { client, release } = await opts.connect();
+        return {
+          release,
+          client: {
+            async query(sql, args) {
+              const result = await client.query(sql, args);
+              if (sql === "COMMIT" && !lost) {
+                lost = true;
+                throw new Error("connection ended after commit");
+              }
+              return result;
+            },
+          },
+        };
+      },
+    });
+    assert.equal((await injected.change(change())).status, "committed");
+    assert.equal((await canary.read()).generation, 1);
+    await assert.rejects(() => injected.change(change()), /conflict/);
+  }));
+test("a lost response during staging rolls back and failed rechecks stop the controller", () =>
+  fixture(async ({ opts, canary }) => {
+    let calls = 0;
+    const faulty = postgresCanary({
+      ...opts,
+      probe: async (db, i) => {
+        const answer = await opts.probe(db, i);
+        if (++calls === policy.minHoldout + 1) throw new Error("lost response");
+        if (calls > policy.minHoldout + 1) answer.cursor = "changed";
+        return answer;
+      },
+    });
+    await assert.rejects(() => faulty.change(change()), /recovery unverified/);
+    assert.deepEqual(await canary.read(), native());
+  }));

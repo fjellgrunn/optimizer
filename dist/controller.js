@@ -1,0 +1,165 @@
+import { isDeepStrictEqual } from "node:util";
+import { check, discover, integer, } from "./discovery.js";
+import { evaluate, validate } from "./evaluation.js";
+export const native = () => ({ generation: 0, epoch: 0, plan: null, previous: null });
+/** One slot for one trusted tenant, policy, schema and model. Never a process-wide cache. */
+export class Optimizer {
+    #scope;
+    #catalog;
+    #policy;
+    #canary;
+    #head = native();
+    #proposal = null;
+    #initialized = false;
+    #stopped;
+    #busy = false;
+    #idle = 0;
+    #epoch = 0;
+    constructor({ scope, catalog, policy, mode = "dry-run", canary }) {
+        check(typeof scope === "symbol" &&
+            Symbol.keyFor(scope) === undefined &&
+            ["dry-run", "off", "canary"].includes(mode));
+        check(mode !== "canary" || (canary?.authorized === true && canary.scope === scope), "authorization");
+        validate(policy);
+        discover(catalog, [], policy.minReads);
+        this.#catalog = structuredClone(catalog);
+        this.#scope = scope;
+        this.#policy = structuredClone(policy);
+        this.#canary = mode === "canary" ? canary : undefined;
+        this.#stopped = mode === "off";
+    }
+    /** Cooperative cancellation. This instance cannot be re-enabled. */
+    stop() {
+        this.#stopped = true;
+        this.#proposal = null;
+    }
+    /** Server-only. Do not include column names in a portable decision trace. */
+    proposal() {
+        return structuredClone(this.#proposal);
+    }
+    state() {
+        return structuredClone(this.#head);
+    }
+    async step(scope, epoch, events, lab) {
+        check(scope === this.#scope, "scope");
+        check(!this.#busy, "busy");
+        check(integer(epoch, this.#epoch + 1), "stale");
+        const trace = {
+            epoch,
+            generation: this.#head.generation,
+            action: "abstain",
+            reason: "disabled",
+            current: this.#head.plan?.kind ?? "native",
+            choice: "native",
+            reads: 0,
+            writes: 0,
+            hotReads: 0,
+            trials: [],
+            explorationMs: 0,
+        };
+        this.#proposal = null;
+        if (this.#stopped)
+            return trace;
+        check(lab.scope === scope && lab.readOnly === true && lab.isolated === true, "isolation");
+        const policy = this.#policy;
+        const window = discover(this.#catalog, events, policy.minReads);
+        this.#busy = true;
+        try {
+            if (this.#canary) {
+                const loaded = await this.#canary.read();
+                check(!this.#initialized || isDeepStrictEqual(this.#head, loaded), "conflict");
+                check(epoch > loaded.epoch, "stale");
+                this.#head = structuredClone(loaded);
+                this.#initialized = true;
+            }
+            this.#epoch = epoch;
+            const head = this.#head, incumbent = head.plan;
+            trace.generation = head.generation;
+            trace.current = trace.choice = incumbent?.kind ?? "native";
+            trace.action = incumbent ? "retain" : "abstain";
+            trace.reads = window.reads;
+            trace.writes = window.writes;
+            trace.hotReads = window.hotReads;
+            const plans = window.plans.filter((p) => p.kind !== "native");
+            this.#idle = plans.length ? 0 : this.#idle + 1;
+            if (this.#stopped)
+                return trace;
+            if (incumbent && epoch - head.epoch < policy.cooldown) {
+                trace.reason = "cooldown";
+                return trace;
+            }
+            if (!plans.length) {
+                trace.reason = "insufficient-support";
+                if (incumbent && this.#idle >= policy.retireAfter)
+                    return await this.#apply(trace, null, "retire");
+                return trace;
+            }
+            const recheck = !!incumbent && plans.some((p) => isDeepStrictEqual(p, incumbent));
+            const result = await evaluate(lab, recheck ? [incumbent] : plans, recheck ? null : incumbent, window, policy, this.#canary?.supports, () => !this.#stopped);
+            trace.trials = result.trials;
+            trace.explorationMs = result.explorationMs;
+            if (this.#stopped)
+                return trace;
+            const failure = result.trials.find((t) => ["parity", "failed", "holdout"].includes(t.status));
+            if (recheck &&
+                result.trials.some((t) => ["parity", "regression", "storage", "lock", "lag"].includes(t.status) ||
+                    (t.measurement &&
+                        t.measurement.candidate.mean > t.measurement.original.mean * (1 + policy.hysteresis)))) {
+                return await this.#apply(trace, head.previous, "rollback");
+            }
+            if (failure) {
+                trace.action = "abort";
+                trace.reason = failure.status;
+            }
+            else if (recheck) {
+                trace.reason = "incumbent";
+            }
+            else if (result.winner) {
+                return await this.#apply(trace, result.winner, incumbent ? "replace" : "adopt");
+            }
+            else
+                trace.reason = "no-safe-gain";
+            return trace;
+        }
+        finally {
+            this.#busy = false;
+        }
+    }
+    async #apply(trace, plan, action) {
+        trace.choice = plan?.kind ?? "native";
+        const adapter = this.#canary;
+        if (!adapter) {
+            this.#proposal = structuredClone(plan);
+            trace.action = "recommend";
+            trace.reason = "dry-run";
+            return trace;
+        }
+        if (plan && !adapter.supports.includes(plan.kind)) {
+            trace.reason = "unsupported-canary";
+            return trace;
+        }
+        const expected = this.#head;
+        const receipt = await adapter.change({
+            expected: structuredClone(expected),
+            epoch: trace.epoch,
+            next: structuredClone(plan),
+            policy: structuredClone(this.#policy),
+            active: () => !this.#stopped,
+        });
+        const committed = receipt.status === "committed";
+        const next = committed
+            ? { epoch: trace.epoch, generation: expected.generation + 1, plan, previous: expected.plan }
+            : expected;
+        check(isDeepStrictEqual(next, await adapter.read()), "recovery unverified");
+        this.#head = next;
+        trace.receipt = {
+            status: receipt.status,
+            reason: receipt.reason,
+            elapsedMs: receipt.elapsedMs,
+        };
+        trace.generation = next.generation;
+        trace.action = committed ? action : "abort";
+        trace.reason = receipt.reason;
+        return trace;
+    }
+}

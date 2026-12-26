@@ -1,0 +1,28 @@
+import { type Canary } from "./controller.js";
+import { type IndexPlan } from "./discovery.js";
+import { type Answer } from "./evaluation.js";
+export type Client = {
+    query(text: string, values?: unknown[]): Promise<{
+        rows: Record<string, unknown>[];
+    }>;
+};
+export type Target = {
+    schema: string;
+    table: string;
+    fields: Record<string, string>;
+};
+export type PgOptions = Target & {
+    scope: symbol;
+    authorize: "single-tenant-index-canary";
+    connect: () => Promise<{
+        client: Client;
+        release: () => void | Promise<void>;
+    }>;
+    probe: (client: Client, ordinal: number) => Promise<Answer>;
+};
+/** Run once, as the dedicated owner, before authorizing any canary. */
+export declare function migration(schema: string): string;
+/** Same generator for a trial on a copy and for the canary. No free-form SQL in a plan. */
+export declare function indexSql(target: Target, name: string, plan: IndexPlan): string;
+/** A dedicated client per transaction is mandatory. Never use Pool.query for this API. */
+export declare function postgresCanary(options: PgOptions): Canary;

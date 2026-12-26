@@ -1,0 +1,451 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { discover, latency, Optimizer, parity } from "../dist/index.js";
+
+const scope = Symbol();
+const catalog = {
+  model: "result",
+  fields: ["team", "platform", "suite", "duration", "build", "id", "rev"],
+};
+const policy = {
+  minReads: 3,
+  minHoldout: 4,
+  minBenefit: 0.2,
+  hysteresis: 0.1,
+  cooldown: 2,
+  retireAfter: 2,
+  maxTailRatio: 1.25,
+  maxTailMs: 20,
+  maxLockMs: 100,
+  maxLagMs: 50,
+  maxBytes: 1000000,
+  maxTrials: 4,
+  horizon: 1000,
+  storageMsPerMiB: 1,
+  egressMsPerMiB: 4,
+};
+function observation(request, changes = {}) {
+  return {
+    operation: "all",
+    model: "result",
+    predicates: [
+      { field: "platform", operator: "eq" },
+      { field: "suite", operator: "eq" },
+    ],
+    projection: ["id", "build", "duration", "rev"],
+    order: [{ field: "duration", direction: "DESC" }],
+    parents: [],
+    pagination: { limited: true, offset: false },
+    request,
+    sequence: 0,
+    latencyMs: 8,
+    bytes: 60,
+    cardinality: 6,
+    total: 6,
+    ...changes,
+  };
+}
+const training = [1, 2, 3].map((r) => observation(r));
+const answer = {
+  scope,
+  binding: "authorized",
+  revision: { linux: 2 },
+  records: [
+    { owner: [0, "0"], id: 0 },
+    { owner: [0, "0"], id: 1 },
+  ],
+  cursor: null,
+};
+const costs = {
+  estimateMs: 1.5,
+  buildMs: 20,
+  storageBytes: 2048,
+  lockMs: 1,
+  lagMs: 0,
+  writeMs: 0.5,
+  invalidationMs: 0,
+  egressBytes: 0,
+};
+function lab(make = () => answer) {
+  return {
+    scope,
+    readOnly: true,
+    isolated: true,
+    supports: ["narrow", "covering"],
+    async run(plan, compare) {
+      for (let r = 4; r <= 7; r++)
+        compare({
+          request: r,
+          original: { answer, ms: 8 },
+          candidate: { answer: make(plan), ms: 2 },
+        });
+      return costs;
+    },
+  };
+}
+test("narrow and covering plans come from repeated shapes, without values", () => {
+  const { plans } = discover(catalog, training, policy.minReads);
+  assert.deepEqual(plans[0], { kind: "native" });
+  assert.deepEqual(plans[1], {
+    kind: "narrow",
+    keys: [
+      { field: "platform", direction: "ASC" },
+      { field: "suite", direction: "ASC" },
+      { field: "duration", direction: "DESC" },
+    ],
+    include: [],
+  });
+  assert.deepEqual(plans[2].include, ["build", "id", "rev"]);
+});
+test("a numerically equal count cannot hide typed identity drift", async () => {
+  const optimizer = new Optimizer({ scope, catalog, policy });
+  const trace = await optimizer.step(
+    scope,
+    1,
+    training,
+    lab(() => ({ ...answer, records: [{ owner: [0, "0"], id: "0" }, answer.records[1]] })),
+  );
+  assert.equal(trace.action, "abort");
+  assert.equal(trace.reason, "parity");
+  assert.equal(optimizer.state().plan, null);
+});
+function scenario({
+  requests = [4, 5, 6, 7],
+  original = 8,
+  candidate = 2,
+  charge = {},
+  output = answer,
+} = {}) {
+  return {
+    ...lab(),
+    async run(_plan, compare) {
+      for (const request of requests)
+        compare({
+          request,
+          original: { answer, ms: original },
+          candidate: { answer: output, ms: candidate },
+        });
+      return { ...costs, ...charge };
+    },
+  };
+}
+function store() {
+  let state = { generation: 0, epoch: 0, plan: null, previous: null };
+  return {
+    scope,
+    authorized: true,
+    supports: ["narrow", "covering"],
+    async read() {
+      return state;
+    },
+    async change({ expected, epoch, next, active }) {
+      assert.ok(active());
+      assert.deepEqual(expected, state);
+      state = { generation: state.generation + 1, epoch, plan: next, previous: state.plan };
+      return { status: "committed", reason: "verified", elapsedMs: 3 };
+    },
+  };
+}
+const create = (canary = store(), overrides = {}) =>
+  new Optimizer({ scope, catalog, policy, mode: "canary", canary, ...overrides });
+const shifted = training.map((e) => ({
+  ...e,
+  predicates: [
+    { field: "team", operator: "eq" },
+    { field: "build", operator: "gte" },
+  ],
+}));
+test("retains through noise, replaces with evidence, retires after cooling", async () => {
+  const opt = create();
+  const result = [];
+  for (const [i, events] of [[training[0]], training, shifted, shifted, [], []].entries())
+    result.push(await opt.step(scope, i + 1, events, lab()));
+  assert.deepEqual(
+    result.map((r) => r.action),
+    ["abstain", "adopt", "retain", "replace", "retain", "retire"],
+  );
+  assert.equal(result[2].reason, "cooldown");
+  assert.equal(result[3].generation, 2);
+  assert.equal(opt.state().plan, null);
+  assert.equal(opt.state().previous.keys[0].field, "team");
+  assert.doesNotMatch(JSON.stringify(result), /platform|team|authorized|linux|owner/);
+});
+test("intrinsic limits, scope and operator capability fail closed", async () => {
+  for (const invalid of [
+    { minReads: 1 },
+    { retireAfter: 1 },
+    { minHoldout: 0 },
+    { maxTrials: 17 },
+    { maxTailRatio: 0.8 },
+    { hysteresis: 1 },
+    { minBenefit: 0 },
+    { maxBytes: NaN },
+    { horizon: Infinity },
+    { cooldown: 0 },
+  ])
+    assert.throws(() => create(store(), { policy: { ...policy, ...invalid } }), /policy/);
+  assert.throws(() => create({ scope, authorized: false }), /authorization/);
+  assert.throws(() => create({ ...store(), scope: Symbol() }), /authorization/);
+  const opt = create();
+  await assert.rejects(() => opt.step(Symbol(), 1, training, lab()), /scope/);
+  for (const bad of [{ scope: Symbol() }, { readOnly: false }, { isolated: false }])
+    await assert.rejects(() => opt.step(scope, 1, training, { ...lab(), ...bad }), /isolation/);
+  await opt.step(scope, 1, training, lab());
+  await assert.rejects(() => opt.step(scope, 1, training, lab()), /stale/);
+  const stopped = create(store(), { mode: "off" });
+  assert.equal((await stopped.step(scope, 1, training, null)).reason, "disabled");
+});
+test("rejects malformed shape, bounds, operators and undeclared fields", () => {
+  for (const patch of [
+    { request: -1 },
+    { projection: ["tenant"] },
+    { projection: ["id", "id"] },
+    { predicates: [{ field: "id", operator: "unsupported" }] },
+    { operation: "raw" },
+    { parents: ["."] },
+    { order: [{ field: "id", direction: "desc" }] },
+    { bytes: -1 },
+    { cardinality: 0.5 },
+    { latencyMs: Infinity },
+  ])
+    assert.throws(() => discover(catalog, [observation(1, patch)], 3));
+  assert.throws(() => discover(catalog, Array(4097).fill(training[0]), 3));
+  assert.throws(() => discover({ ...catalog, model: "x-y" }, training, 3));
+  const only = discover(
+    catalog,
+    [observation(1, { model: "other" }), observation(2, { operation: "remove" })],
+    3,
+  );
+  assert.deepEqual(only.plans, [{ kind: "native" }]);
+  assert.equal(only.writes, 1);
+  assert.equal(only.reads, 0);
+});
+test("repeated parent requests can be batched only across consecutive reads", () => {
+  const traversals = [1, 2, 3].map((sequence) =>
+    observation(1, { sequence, operation: "get", parents: ["team", "league"], bytes: null }),
+  );
+  const { plans } = discover(catalog, traversals, 3);
+  assert.deepEqual(plans[1], { kind: "batch", parents: ["team", "league"] });
+  assert.ok(plans.some((p) => p.kind === "projection"));
+  assert.ok(plans.some((p) => p.kind === "placement"));
+  const interleaved = traversals.flatMap((event) => [
+    event,
+    observation(1, { operation: "update" }),
+  ]);
+  assert.equal(
+    discover(catalog, interleaved, 3).plans.some((p) => p.kind === "batch"),
+    false,
+  );
+  const gaps = traversals.map((e) => ({ ...e, sequence: e.sequence * 2 }));
+  assert.equal(
+    discover(catalog, gaps, 3).plans.some((p) => p.kind === "batch"),
+    false,
+  );
+});
+test("rejects missing, reordered, hidden, stale, cross-tenant or malformed answers", async () => {
+  for (const change of [
+    { scope: Symbol() },
+    { binding: "another-policy" },
+    { cursor: "other" },
+    { revision: { linux: 1 } },
+    { records: answer.records.slice(1) },
+    { records: [...answer.records].reverse() },
+    { records: [...answer.records, { id: "hidden" }] },
+    { records: [{ id: 0, owner: ["0", 0] }, answer.records[1]] },
+  ]) {
+    const trace = await create().step(
+      scope,
+      1,
+      training,
+      lab(() => ({ ...answer, ...change })),
+    );
+    assert.equal(trace.reason, "parity");
+    assert.equal(trace.trials.length, 1);
+  }
+});
+test("chronological holdouts cannot overlap training or drift across candidates", async () => {
+  for (const requests of [
+    [1, 4, 5, 6],
+    [4, 5, 5, 7],
+    [4, 5, 6],
+    Array.from({ length: 257 }, (_, i) => i + 4),
+  ]) {
+    assert.equal(
+      (await create().step(scope, 1, training, scenario({ requests }))).reason,
+      "holdout",
+    );
+  }
+  const shiftedSample = {
+    ...lab(),
+    run: (plan, compare) =>
+      scenario({ requests: plan.kind === "narrow" ? [4, 5, 6, 7] : [5, 6, 7, 8] }).run(
+        plan,
+        compare,
+      ),
+  };
+  assert.equal((await create().step(scope, 1, training, shiftedSample)).reason, "holdout");
+});
+test("minimum benefit includes build, lock, lag, maintenance, egress, storage, and all search costs", async () => {
+  const events = [...training, observation(3, { operation: "create" })];
+  const trace = await create().step(
+    scope,
+    1,
+    events,
+    scenario({ charge: { lagMs: 5, invalidationMs: 1, egressBytes: 512 } }),
+  );
+  const m = trace.trials[0].measurement;
+  assert.equal(m.originalCostMs, 8000);
+  assert.equal(
+    m.projectedCostMs,
+    2000 + 20 + 1 + 5 + 500 + (2048 + 512 * 4000) / 1048576 + trace.explorationMs,
+  );
+  assert.equal(m.errorMs, 0.5);
+  assert.deepEqual(m.candidate, { mean: 2, p50: 2, p95: 2, p99: 2 });
+  for (const [params, status] of [
+    [{ charge: { storageBytes: 1000001 } }, "storage"],
+    [{ charge: { lockMs: 101 } }, "lock"],
+    [{ charge: { lagMs: 51 } }, "lag"],
+    [{ candidate: 11 }, "regression"],
+    [{ candidate: 7 }, "benefit"],
+    [{ charge: { buildMs: 6000 } }, "benefit"],
+    [{ charge: { writeMs: 16 } }, "benefit"],
+    [{ charge: { egressBytes: 2097152 } }, "benefit"],
+    [{ charge: { invalidationMs: NaN } }, "failed"],
+    [{ original: 0 }, "failed"],
+  ]) {
+    const result = await create().step(scope, 1, events, scenario(params));
+    assert.equal(result.trials[0].status, status);
+    assert.equal(result.generation, 0);
+  }
+});
+test("dry-run has no mutations, trial ceilings and unsupported canaries remain visible", async () => {
+  const opt = new Optimizer({ scope, catalog, policy: { ...policy, maxTrials: 1 } });
+  const report = await opt.step(scope, 1, training, lab());
+  assert.equal(report.action, "recommend");
+  assert.equal(opt.proposal().kind, "narrow");
+  assert.deepEqual(
+    report.trials.map((t) => t.status),
+    ["eligible", "budget", "unsupported", "unsupported"],
+  );
+  assert.equal(opt.state().generation, 0);
+  const denied = await create({ ...store(), supports: [] }).step(scope, 1, training, lab());
+  assert.equal(denied.trials[0].status, "unsupported-canary");
+  const unsupported = await create().step(scope, 1, training, { ...lab(), supports: [] });
+  assert.equal(unsupported.reason, "no-safe-gain");
+});
+test("replacement must clear hysteresis; incumbent failures restore the previous plan", async () => {
+  const opt = create();
+  await opt.step(scope, 1, training, lab());
+  assert.equal(
+    (await opt.step(scope, 3, shifted, scenario({ candidate: 6 }))).reason,
+    "no-safe-gain",
+  );
+  assert.equal((await opt.step(scope, 4, shifted, lab())).action, "replace");
+  assert.equal((await opt.step(scope, 6, shifted, lab())).reason, "incumbent");
+  const trace = await opt.step(scope, 7, shifted, scenario({ candidate: 15 }));
+  assert.equal(trace.action, "rollback");
+  assert.equal(opt.state().plan.keys[0].field, "platform");
+});
+test("stale controllers, lost acknowledgments and re-entrancy cannot silently corrupt state", async () => {
+  const adapter = store(),
+    initial = create(adapter);
+  await initial.step(scope, 1, training, lab());
+  await assert.rejects(() => create(adapter).step(scope, 1, training, lab()), /stale/);
+  await create(adapter).step(scope, 3, shifted, lab());
+  await assert.rejects(() => initial.step(scope, 4, training, lab()), /conflict/);
+  await assert.rejects(
+    () =>
+      create({
+        ...store(),
+        async change() {
+          return { status: "committed" };
+        },
+      }).step(scope, 1, training, lab()),
+    /recovery unverified/,
+  );
+  const rejected = await create({
+    ...store(),
+    async change() {
+      return { status: "reverted", reason: "parity", elapsedMs: 1 };
+    },
+  }).step(scope, 1, training, lab());
+  assert.equal(rejected.action, "abort");
+  let release;
+  const pause = new Promise((r) => {
+    release = r;
+  });
+  const current = create();
+  const trial = current.step(scope, 1, training, {
+    ...lab(),
+    async run(...args) {
+      await pause;
+      return lab().run(...args);
+    },
+  });
+  await assert.rejects(() => current.step(scope, 2, training, lab()), /busy/);
+  current.stop();
+  release();
+  assert.equal((await trial).reason, "disabled");
+  assert.equal(current.state().plan, null);
+});
+
+test("invalid evidence cannot validate itself, including nonportable results and late callbacks", async () => {
+  const cyclic = [];
+  cyclic.push(cyclic);
+  for (const patch of [
+    { revision: undefined },
+    { binding: "" },
+    { records: [NaN] },
+    { records: [new Date()] },
+    { records: cyclic },
+    { records: [undefined] },
+    { cursor: 1 },
+  ]) {
+    const bad = { ...answer, ...patch };
+    assert.equal(parity(scope, bad, bad), false);
+  }
+  const page = { ...answer, cursor: "continuation" };
+  assert.ok(parity(scope, page, page));
+  assert.throws(() => latency([]));
+  const samples = [3, 1, 2];
+  assert.equal(latency(samples).p50, 2);
+  assert.deepEqual(samples, [3, 1, 2]);
+  const ignored = {
+    ...lab(),
+    async run(plan, compare) {
+      try {
+        await scenario({ output: { ...answer, scope: Symbol() } }).run(plan, compare);
+      } catch {}
+      return costs;
+    },
+  };
+  assert.equal((await create().step(scope, 1, training, ignored)).reason, "parity");
+  assert.throws(() => create(store(), { scope: Symbol.for("not-private"), mode: "dry-run" }));
+});
+test("unsupported restoration leaves the previous verified plan untouched", async () => {
+  const adapter = store(),
+    opt = create(adapter);
+  await opt.step(scope, 1, training, lab());
+  const changed = await opt.step(scope, 3, shifted, { ...lab(), supports: ["covering"] });
+  assert.equal(changed.choice, "covering");
+  adapter.supports = ["covering"];
+  const failed = await opt.step(scope, 5, shifted, scenario({ candidate: 12 }));
+  assert.equal(failed.reason, "unsupported-canary");
+  assert.equal((await adapter.read()).generation, 2);
+});
+test("kill during a running trial prevents additional candidate work", async () => {
+  const optimizer = create();
+  let runs = 0;
+  const monitor = {
+    ...lab(),
+    async run(plan, compare) {
+      runs++;
+      optimizer.stop();
+      return lab().run(plan, compare);
+    },
+  };
+  const trace = await optimizer.step(scope, 1, training, monitor);
+  assert.equal(trace.reason, "disabled");
+  assert.equal(runs, 1);
+  assert.equal(optimizer.state().generation, 0);
+});
