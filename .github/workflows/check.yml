@@ -22,7 +22,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm audit --audit-level=high
-      - run: npm run lab
+      - run: npm run coverage
       - run: npm run example
       - run: git diff --exit-code -- dist && test -z "$(git ls-files --others --exclude-standard dist)"
       - name: Inspect and install the exact packed archive
