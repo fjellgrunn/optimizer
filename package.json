@@ -1,7 +1,7 @@
 {
   "name": "@fjell/optimizer",
-  "version": "0.1.0",
-  "description": "Evaluate physical plans on isolated read replays and canary reversible PostgreSQL indexes.",
+  "version": "0.2.0",
+  "description": "Discover query plans, replay held-out reads and evaluate costs through a host-supplied adapter.",
   "license": "Apache-2.0",
   "private": true,
   "repository": {
@@ -16,6 +16,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./adapter": {
+      "types": "./dist/adapter.d.ts",
+      "import": "./dist/adapter.js"
     }
   },
   "types": "./dist/index.d.ts",
@@ -30,21 +34,16 @@
     "agent"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.json",
     "lint": "biome check src tests examples",
     "test": "npm run build && node --test tests/*.test.mjs",
-    "test:pg": "npm run build && node --test tests/*.pg.mjs",
-    "coverage": "npm run build && c8 --include='dist/*.js' --all --check-coverage --lines 95 --statements 95 --functions 95 --branches 90 node --test tests/*.test.mjs tests/*.pg.mjs",
-    "example": "node examples/demo.mjs",
-    "benchmark": "node examples/benchmark.mjs",
-    "lab": "bash scripts/standalone.sh test",
-    "lab:benchmark": "bash scripts/standalone.sh benchmark"
+    "coverage": "npm run build && c8 --include='dist/*.js' --all --check-coverage --lines 95 --statements 95 --functions 95 --branches 90 node --test tests/*.test.mjs",
+    "example": "node examples/demo.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
     "@types/node": "22.20.8",
     "c8": "12.0.0",
-    "pg": "8.23.1",
     "typescript": "5.9.3"
   },
   "overrides": {

@@ -32,12 +32,3 @@ export {
   parity,
   type Trial,
 } from "./evaluation.js";
-export {
-  assertStandalone,
-  type Client,
-  indexSql,
-  migration,
-  type PgOptions,
-  postgresCanary,
-  type Target,
-} from "./postgres.js";
