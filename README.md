@@ -1,6 +1,10 @@
-# Fjell Optimizer · TypeScript
+# Fjell Optimizer
 
-A physical plan must earn its place. Test an index on a disposable copy, compare ordered answers at the same authorized cut, charge the search to the proposed change and leave the application query intact.
+`@fjell/optimizer` compares query plans using observed read patterns and an isolated copy of the data. It checks the result and its order, estimates the cost of building and using each plan, and rejects plans that exceed the latency limits.
+
+The TypeScript library defaults to a dry run. `Optimizer.step` returns a trace. Call `proposal()` to inspect a recommendation. A recommendation leaves the application query and database unchanged. Only the optional PostgreSQL adapter can apply an index change under the [restrictions below](#operational-boundary).
+
+[QuickStart](https://getfjell.com/example-adaptive.html#plan) · [Source 0.1.0](https://github.com/fjellgrunn/optimizer/tree/8f287002794b4972cb4db136315d9a2488ffebbd) · [API](agent/api.md)
 
 **Source distribution 0.1.0** · [Operator playbook](docs/playbooks.md) · [Benchmark](docs/benchmark.md) · [Agent guide](AGENTS.md) · [Public declarations](dist/index.d.ts)
 
@@ -26,7 +30,7 @@ npm install "https://codeload.github.com/fjellgrunn/optimizer/tar.gz/$revision" 
 
 ## Connect an observer
 
-A server owns one private symbol, observer and optimizer per tenant, visibility policy, schema and model. Pass the same scope to each. A valid symbol alone cannot grant access to a record. The host authenticates and authorizes first.
+Create a separate observer and optimizer for each tenant, visibility policy, schema and model. Give the pair a private symbol. Pass the same scope to each. A valid symbol alone cannot grant access to a record. The host authenticates and authorizes first.
 
 ```ts
 import { Optimizer } from "@fjell/optimizer"
@@ -36,12 +40,12 @@ const answer = await observer.run(scope, originalBusinessQuery)
 const trace = await optimizer.step(scope, epoch, observer.snapshot().events, isolatedLab)
 ```
 
-The example illustrates the boundary. In a service, return the business answer immediately and study **disjoint** observation windows off the request path. Avoid reusing an entire rolling snapshot. The host supplies an isolated lab and separate authorized holdouts. Observations deliberately omit customer parameters. Never reconstruct them from telemetry. See [the installed Fjell consumer](examples/observer.mjs) and [integration steps](agent/use.md).
+Return the original result to the caller. Compare **nonoverlapping** batches of observations outside the request handler. Avoid reusing an entire rolling snapshot. The host supplies an isolated lab and separate authorized holdouts. Observations deliberately omit customer parameters. Never reconstruct them from telemetry. See [the installed Fjell consumer](examples/observer.mjs) and [integration steps](agent/use.md).
 
 | Facility | TypeScript 0.1.0 | Deployment boundary |
 | --- | --- | --- |
 | Discovery | Native, narrow and covering indexes, shared field projections, batched child reads and alternate placement | Bounded recommendations from schema fields and read shapes |
-| Evaluation | Paired chronological probes, cost and tail guards, cooldown, hysteresis and redacted traces | Default dry-run. Host owns the trusted reference, capabilities and measurements |
+| Evaluation | Paired chronological probes, cost and tail guards, cooldown, hysteresis and redacted traces | Dry run by default. Host owns the trusted reference, capabilities and measurements |
 | PostgreSQL | Transactional index canary, replacement, retirement and verified reversal | Explicit opt-in on a standalone, single-tenant PostgreSQL 16 copy with a short lock budget |
 | Projections and relationships | Isolated SQL replay examples | No automatic projection, batching or placement deployment |
 | Python and Rust | No adapter in this component | No runtime support claim |
